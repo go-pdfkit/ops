@@ -72,6 +72,7 @@ var commands = []command{
 	{"labels", "(-list | -clear | -rule <spec> …) <in.pdf> [out.pdf]", "set what a viewer shows in its toolbar: i, ii, iii then 1, 2, 3", runLabels},
 	{"textcolour", "-to <#rrggbb> [-pages <range>] <in.pdf> <out.pdf>", "paint the text one colour, leaving the rest of the page alone", runTextColour},
 	{"outlinetext", "[-pages <range>] <in.pdf> <out.pdf>", "write the text as vector paths, so no font is left (font to outline)", runOutlineText},
+	{"ocrtext", "(-words <words.json> | -hocr <page.hocr>) [-page <n>] <in.pdf> <out.pdf>", "make a scan searchable: draw a recogniser's words over it, invisibly", runOCRText},
 	{"strip", "[-annotations] [-bookmarks] <in.pdf> <out.pdf>", "write the file without its metadata", runStrip},
 	{"sanitize", "<in.pdf> <out.pdf>", "remove what runs rather than shows: scripts, launching, embedded files", runSanitize},
 	{"outline", "(-drop | -from <toc.txt>) <in.pdf> <out.pdf>", "replace or remove the bookmarks", runOutline},

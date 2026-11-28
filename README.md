@@ -641,6 +641,44 @@ whatever is drawn after it — which is how a recolouring turns a company's logo
 the same shade as its paragraphs. A test asserts the rectangle beside the text
 keeps its own red.
 
+`ocrtext` makes a scan searchable. It draws a recogniser's words over the page
+in text rendering mode 3, which paints nothing, so the page looks exactly as it
+did and a viewer can find, select and copy the text. Library:
+`Doc.AddInvisibleText(page, []Word{{Text, Box, Angle}})`.
+
+```sh
+pdfops ocrtext -words words.json scan.pdf searchable.pdf
+pdfops ocrtext -hocr page.hocr -page 3 scan.pdf searchable.pdf
+```
+
+`words.json` is `{"pages":[{"page":1,"words":[{"text":"word","box":[left,
+bottom,right,top],"angle":0}]}]}` (boxes in points, origin at the bottom left),
+or a bare array of words for the page `-page` names. `-hocr` reads what
+`tesseract page.png out hocr` writes: pixel boxes from the top left, scaled
+onto the page, with the baseline slope of each line as the angle.
+
+The design is Tesseract's (`src/api/pdfrenderer.cpp`, "GlyphLessFont"): one
+Type0/CIDFontType2 font for the whole file, holding one empty glyph; a
+`CIDToGIDMap` that sends every code to glyph 1, never 0 (Acrobat refuses a font
+whose only reachable glyph is `.notdef`); `Identity-H`; and a `ToUnicode` CMap.
+Each word is placed by a text matrix and squeezed or stretched to its box by `Tz`,
+so no per-language font exists. Text is in logical order, so right-to-left
+words search and copy correctly; a character beyond the Basic Multilingual Plane
+takes one code whose `ToUnicode` entry is the surrogate pair. The page's own
+content is carried over untouched, wrapped in `q`/`Q`. Measured: a page of
+five hundred words is written in about four milliseconds.
+
+⛔ Checked against other readers, not just this one: the words read back in
+order through this package's extraction and through poppler's `pdftotext`
+(which reorders right-to-left lines for display), the page renders to the same
+pixels, and `qpdf --check` and `mutool` accept the file. Limits, stated: the
+call refuses a page that is also redacted (the words would give back what the
+redaction took out), a page that was made rather than read, at most 100 000
+words a page and 4 096 characters a word, and any coordinate that is not finite
+or is beyond 10 million points. Apply it last: a page tiled onto another
+afterwards (`nup`, `poster`, `divide`) is drawn from its own content and loses
+the words.
+
 `outlinetext` writes the text as vector paths, so no font is left in the page
 (the "font to outline" step a printer asks for). Library: `Doc.OutlineText`.
 

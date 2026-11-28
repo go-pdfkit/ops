@@ -46,6 +46,12 @@ func (d *Doc) Bytes() ([]byte, error) {
 	}
 	d.forms = map[string]reader.Ref{}
 	defer func() { d.forms = nil }()
+	var gerr error
+	d.glyphless, gerr = newGlyphless(d.pages)
+	defer func() { d.glyphless = nil }()
+	if gerr != nil {
+		return nil, gerr
+	}
 	if d.protect != nil {
 		// Before anything is written: a file cannot be protected after the
 		// fact, because the key is what everything in it is written through.
@@ -329,6 +335,14 @@ func (d *Doc) borrowedExtras(w *reader.Writer, p Page, src reader.Dict) ([]byte,
 		stamp, fonts, alpha := d.stampContent(p, d.sourceBox(p))
 		content = append(content, stamp...)
 		resources = mergeResources(resources, stampResources(fonts, alpha))
+	}
+	// The recognised words of a scan go over the marks, so that nothing drawn
+	// by this package hides them from a viewer's search. They paint nothing.
+	if len(p.invisible) > 0 && d.glyphless != nil {
+		content = append(content, d.glyphless.invisibleContent(p.invisible)...)
+		resources = mergeResources(resources, reader.Dict{
+			"Font": reader.Dict{reader.Name(glyphlessName): d.glyphless.font(w)},
+		})
 	}
 	// ⛔ THE REDACTION FILL IS LAST, OVER EVERYTHING, and it goes through here
 	// rather than being appended to the page's own rewritten bytes. Two reasons,
