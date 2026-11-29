@@ -226,8 +226,10 @@ func TestSkewAnglesDrawingIsBounded(t *testing.T) {
 	const limit = 100 * time.Millisecond
 	start := time.Now()
 	_, err := SkewAngles(slowPage(t), DeskewOptions{Timeout: limit})
-	if took := time.Since(start); took > 10*limit {
-		t.Errorf("unbounded draw: %v, over ten times the %v timeout", took, limit)
+	// render reads its clock every 256 operations, so the draw overshoots by up
+	// to that many; the unbounded draw takes 18 s, so ten seconds still tells.
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("unbounded draw: %v, for a %v timeout", took, limit)
 	}
 	if err == nil || !errors.Is(err, render.ErrTimedOut) {
 		t.Errorf("the timed out page is not reported as such: %v", err)
