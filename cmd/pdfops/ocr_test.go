@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	stdcontext "context"
+	"errors"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -136,6 +137,99 @@ func TestOCRRefusals(t *testing.T) {
 	}
 	if _, err := os.Stat(out); err == nil {
 		t.Error("a refusal wrote an output")
+	}
+}
+
+func TestOCRRefusalsSayWhatWentWrong(t *testing.T) {
+	model := modelFile(t)
+	in := scanFixture(t)
+	out := filepath.Join(t.TempDir(), "out.pdf")
+	// The wrong number of arguments says what is expected.
+	if code, _, msg := exec("ocr", "-model", model, in); code == 0 || !strings.Contains(msg, "expected <in.pdf> <out.pdf>") {
+		t.Errorf("missing output: %d %q", code, msg)
+	}
+	// An input that is not there.
+	if code, _, msg := exec("ocr", "-model", model, filepath.Join(t.TempDir(), "none.pdf"), out); code == 0 || !strings.Contains(msg, "no such file") {
+		t.Errorf("missing input: %d %q", code, msg)
+	}
+	// A model file over the size limit is refused by its size.
+	big := filepath.Join(t.TempDir(), "big.traineddata")
+	f, err := os.Create(big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(ocrmodel.MaxBytes + 1); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if code, _, msg := exec("ocr", "-model", big, in, out); code == 0 || !strings.Contains(msg, "is over the") {
+		t.Errorf("oversize model: %d %q", code, msg)
+	}
+	// A model file that cannot be read says so.
+	if os.Geteuid() != 0 {
+		locked := writeTemp(t, "locked.traineddata", "x")
+		if err := os.Chmod(locked, 0); err != nil {
+			t.Fatal(err)
+		}
+		if code, _, msg := exec("ocr", "-model", locked, in, out); code == 0 || !strings.Contains(msg, "permission denied") {
+			t.Errorf("unreadable model: %d %q", code, msg)
+		}
+	}
+	// A cache that cannot be looked at is an error, not an empty cache.
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("HOME", "")
+	if code, _, msg := exec("ocr", in, out); code == 0 || !strings.Contains(msg, "HOME") {
+		t.Errorf("no cache directory: %d %q", code, msg)
+	}
+}
+
+func TestOCRFetchModelFetchesOnceAndKeepsOnlyThePinnedBytes(t *testing.T) {
+	good, err := os.ReadFile(modelFile(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	in := scanFixture(t)
+	out := filepath.Join(t.TempDir(), "out.pdf")
+	calls := 0
+	defer func(old func(stdcontext.Context, ocrmodel.Quality) ([]byte, error)) { fetchModel = old }(fetchModel)
+
+	// The network fails: the verb says so.
+	fetchModel = func(stdcontext.Context, ocrmodel.Quality) ([]byte, error) {
+		calls++
+		return nil, errors.New("the network is down")
+	}
+	if code, _, msg := exec("ocr", "-fetch-model", in, out); code == 0 || !strings.Contains(msg, "the network is down") {
+		t.Errorf("a failed fetch: %d %q", code, msg)
+	}
+	// The server sends other bytes: they are not kept.
+	fetchModel = func(stdcontext.Context, ocrmodel.Quality) ([]byte, error) {
+		calls++
+		return []byte("not the model"), nil
+	}
+	if code, _, msg := exec("ocr", "-fetch-model", in, out); code == 0 || !strings.Contains(msg, "pinned model") {
+		t.Errorf("wrong bytes: %d %q", code, msg)
+	}
+	if _, err := ocrmodel.Cached(ocrmodel.Fast); !errors.Is(err, ocrmodel.ErrAbsent) {
+		t.Errorf("wrong bytes were kept: %v", err)
+	}
+	// The pinned bytes: fetched, kept, used.
+	fetchModel = func(stdcontext.Context, ocrmodel.Quality) ([]byte, error) {
+		calls++
+		return good, nil
+	}
+	code, stdout, msg := exec("ocr", "-fetch-model", in, out)
+	if code != 0 || !strings.Contains(stdout, "fetching ") {
+		t.Fatalf("a good fetch: %d %q %q", code, stdout, msg)
+	}
+	if _, err := ocrmodel.Cached(ocrmodel.Fast); err != nil {
+		t.Errorf("the model was not kept: %v", err)
+	}
+	// A second run finds it in the cache and does not fetch.
+	before := calls
+	if code, _, msg := exec("ocr", "-fetch-model", in, out); code != 0 || calls != before {
+		t.Errorf("a cached model: %d %q, %d fetches", code, msg, calls-before)
 	}
 }
 

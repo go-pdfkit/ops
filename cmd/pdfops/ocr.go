@@ -72,6 +72,11 @@ func runOCR(c *context, args []string) error {
 	return save(d, fs.Arg(1))
 }
 
+// fetchModel is the one network call of this verb; a test replaces it.
+var fetchModel = func(ctx stdcontext.Context, q ocrmodel.Quality) ([]byte, error) {
+	return ocrmodel.Fetch(ctx, nil, q)
+}
+
 // loadRecognizer finds the model: the file asked for, else the cache, else (only
 // if told to) the network.
 func loadRecognizer(c *context, file string, q ocrmodel.Quality, fetch bool) (*lstm.Recognizer, error) {
@@ -105,7 +110,7 @@ func loadRecognizer(c *context, file string, q ocrmodel.Quality, fetch bool) (*l
 		fmt.Fprintf(c.out, "fetching %s (sha256 %s)\n", url, sum)
 		ctx, cancel := stdcontext.WithTimeout(stdcontext.Background(), 3*time.Minute)
 		defer cancel()
-		if data, err = ocrmodel.Fetch(ctx, nil, q); err != nil {
+		if data, err = fetchModel(ctx, q); err != nil {
 			return nil, err
 		}
 		if err := ocrmodel.Store(q, data); err != nil {
