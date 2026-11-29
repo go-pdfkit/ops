@@ -159,6 +159,9 @@ type Page struct {
 	// invisible are the words drawn over the page in rendering mode 3: see
 	// [Doc.AddInvisibleText].
 	invisible []Word
+	// invisibleOwner is the document whose AddInvisibleText made the list, the
+	// only one that may append to it in place.
+	invisibleOwner *Doc
 }
 
 // rewroteContent says whether this page's own content stream is replaced rather

@@ -413,7 +413,7 @@ func (d *Doc) madeContent(w *reader.Writer, p Page, area [4]float64) ([]byte, re
 		content, resources = d.pictureContent(w, p, area)
 	}
 	if len(p.pictures) > 0 {
-		pics, res := placedContent(w, p)
+		pics, res := placedContent(w, p, map[reader.Name]bool{})
 		content = append(content, pics...)
 		resources = mergeResources(resources, res)
 	}

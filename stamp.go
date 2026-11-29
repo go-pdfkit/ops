@@ -271,8 +271,40 @@ func stampResources(fonts map[Font]bool, alpha map[string]float64) reader.Dict {
 	return out
 }
 
+// takenNames is the names a page already uses in one category of its
+// resources (/Font, /XObject...), as the reader gives them, which includes what
+// the page inherited. It is a set this package adds to as it picks its own.
+func (d *Doc) takenNames(p Page, src reader.Dict, category reader.Name) map[reader.Name]bool {
+	taken := map[reader.Name]bool{}
+	// A page with no source has no resources of its own: GetDict on nothing answers
+	// an empty dictionary, which names nothing.
+	res, _ := p.src.GetDict(src, "Resources")
+	sub, _ := p.src.GetDict(res, category)
+	for k := range sub {
+		taken[k] = true
+	}
+	return taken
+}
+
+// freeResourceName returns base, or base followed by the smallest number that
+// makes it a name nobody in taken uses, and records the choice.
+//
+// ⛔ mergeResources lets the entry it adds REPLACE one of the same name, so a
+// name this package writes into a content stream must be one the page does not
+// already have: a second pass over the output of a first would otherwise make
+// the first pass's content draw the second pass's object.
+func freeResourceName(taken map[reader.Name]bool, base string) reader.Name {
+	name := reader.Name(base)
+	for i := 1; taken[name]; i++ {
+		name = reader.Name(fmt.Sprintf("%s_%d", base, i))
+	}
+	taken[name] = true
+	return name
+}
+
 // mergeResources adds entries to a resources dictionary without disturbing
-// what is already in it, sub-dictionary by sub-dictionary.
+// what is already in it, sub-dictionary by sub-dictionary. An entry of the same
+// name is replaced, so callers pick names with freeResourceName.
 func mergeResources(into, extra reader.Dict) reader.Dict {
 	if into == nil {
 		into = reader.Dict{}

@@ -184,12 +184,12 @@ type placedPicture struct {
 // content — in madeContent for a page this package built and in borrowedExtras
 // for one it borrowed. A signature under the scan it signs would be invisible,
 // so the order matters and the comment was wrong about what the code does.
-func placedContent(w *reader.Writer, p Page) ([]byte, reader.Dict) {
+func placedContent(w *reader.Writer, p Page, taken map[reader.Name]bool) ([]byte, reader.Dict) {
 	var buf bytes.Buffer
 	xobjects := reader.Dict{}
 	alpha := map[string]float64{}
 	for i, pl := range p.pictures {
-		name := reader.Name(fmt.Sprintf("PdfopsIm%d", i))
+		name := freeResourceName(taken, fmt.Sprintf("PdfopsIm%d", i))
 		xobjects[name] = writePicture(w, pl.pic)
 		buf.WriteString("q ")
 		if pl.opacity > 0 && pl.opacity < 1 {

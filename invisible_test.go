@@ -228,7 +228,7 @@ func TestARotatedWordIsTurnedAboutItsCorner(t *testing.T) {
 func TestTheWidthOfAWordIsItsBoxsWidth(t *testing.T) {
 	// Four codes of half an em, at size 10: 20 points unscaled, so 40 wide is 200%.
 	g, _ := newGlyphless([]Page{{invisible: []Word{{Text: "abcd"}}}})
-	c := string(g.invisibleContent([]Word{{Text: "abcd", Box: [4]float64{0, 0, 40, 10}}}))
+	c := string(g.invisibleContent([]Word{{Text: "abcd", Box: [4]float64{0, 0, 40, 10}}}, "PdfopsGL"))
 	if !strings.Contains(c, "10 Tf 200 Tz") {
 		t.Errorf("scaling wrong in %q", c)
 	}
