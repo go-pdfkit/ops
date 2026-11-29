@@ -105,6 +105,10 @@ type Doc struct {
 	outliners      map[*reader.Document]*outliner
 	outlineRes     reader.Dict
 	outlineSkipped int
+
+	// glyphless is the shared font of the invisible text of the write in
+	// progress, nil outside one and when no page has any.
+	glyphless *glyphless
 }
 
 // A Page is one page of a document, borrowed from the file it came from. The
@@ -151,6 +155,10 @@ type Page struct {
 	// outline says the page's text is to be written as paths: see
 	// [Doc.OutlineText].
 	outline bool
+
+	// invisible are the words drawn over the page in rendering mode 3: see
+	// [Doc.AddInvisibleText].
+	invisible []Word
 }
 
 // rewroteContent says whether this page's own content stream is replaced rather
