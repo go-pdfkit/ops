@@ -76,8 +76,12 @@ type OCROptions struct {
 	Force bool
 	// Timeout bounds one page, drawing and recognition together; the context's
 	// deadline bounds both as well. Zero means five minutes (BentoPDF's own);
-	// negative means no limit. (Reading the page's existing text, to decide
-	// whether to skip it, is bounded by neither: extract.Text takes no limit.)
+	// negative means no limit. Reading the page's existing text, to decide
+	// whether to skip it, is inside the same limit (extract.TextContext).
+	//
+	// A cancelled context ends the run at once, even in the middle of drawing a
+	// page; the drawing itself is abandoned and ends by the renderer's own time
+	// limit, so with no Timeout and no deadline it is not interrupted.
 	Timeout time.Duration
 	// PSM is the page segmentation mode: ocr.PSMAuto (the default), PSMBlock or
 	// PSMLine.
@@ -353,13 +357,15 @@ func (d *Doc) ocrPage(ctx context.Context, src *reader.Document, rec *lstm.Recog
 			return nil, "", 0, usedDPI, 0, context.DeadlineExceeded
 		}
 	}
-	img, rerr := ocrRender(src, pn, render.Options{DPI: usedDPI, MaxPixels: maxPixels, MaxDuration: draw})
+	// The drawing is waited for only as long as ctx lasts (see drawContext): a
+	// cancelled run returns at once instead of when the renderer notices.
+	img, rerr := drawContext(ctx, ocrRender, src, pn, render.Options{DPI: usedDPI, MaxPixels: maxPixels, MaxDuration: draw})
 	if rerr != nil {
 		if errors.Is(rerr, render.ErrTimedOut) {
 			if ctx.Err() == nil {
 				warn(pn, OCRRecognizeTimeout, "drawing the page at %.0f DPI took longer than the %v it had", usedDPI, draw.Round(time.Millisecond))
 			}
-		} else {
+		} else if ctx.Err() == nil {
 			warn(pn, OCRPageError, "drawing the page at %.0f DPI: %v", usedDPI, rerr)
 		}
 		return nil, "", 0, usedDPI, 0, rerr

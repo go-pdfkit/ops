@@ -600,7 +600,10 @@ func runDeskew(x *exec) ([]item, error) {
 		return nil, err
 	}
 	return x.each(func(d *ops.Doc) error {
-		_, err := d.Deskew(ops.DeskewOptions{Threshold: th, DPI: dpi})
+		// The run's context carries Options.Timeout and the caller's own
+		// cancellation: a deskew that ignored it would draw every page of a
+		// document the file chose the size of.
+		_, err := d.DeskewContext(x.ctx, ops.DeskewOptions{Threshold: th, DPI: dpi})
 		return err
 	})
 }
