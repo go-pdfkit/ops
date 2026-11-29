@@ -8,6 +8,7 @@ package ops
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"math"
@@ -426,6 +427,57 @@ func TestOCRRefuses(t *testing.T) {
 		if _, err := d.OCR(context.Background(), rec, o); err == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+func TestOCRForceReadsAPageThatHasText(t *testing.T) {
+	rec := testRecognizer(t)
+	res, err := scanned(t, 1).OCR(context.Background(), rec, OCROptions{Force: true})
+	if err != nil || res.Pages[0].Skipped != "" {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+func TestOCRStopsOnACancelledContextEvenWhereEveryPageIsSkipped(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	// The page has text, so it would be skipped without ever touching the context.
+	_, err := scanned(t, 1).OCR(ctx, testRecognizer(t), OCROptions{})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestOCRReportsTheContextAndNotAPageFailureWhenItEndsMidPage(t *testing.T) {
+	rec := testRecognizer(t)
+	d := openDoc(t, scanPDF(t, scanLines, 0, 0))
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	// Drawing and reading a page takes far longer than that.
+	_, err := d.OCR(ctx, rec, OCROptions{})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestOCRRefusesARedactedPage(t *testing.T) {
+	rec := testRecognizer(t)
+	d := openDoc(t, scanPDF(t, scanLines, 0, 0))
+	if err := d.Redact(Redaction{Page: 1, Quads: []Quad{QuadOf(0, 0, 100, 100)}}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := d.OCR(context.Background(), rec, OCROptions{})
+	if err == nil || len(res.Warnings) != 1 || res.Warnings[0].Kind != OCRPageError || !strings.Contains(res.Warnings[0].Message, "redacted") {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+func TestOCRSaysAPageTooBigEvenAtTheLowestDPI(t *testing.T) {
+	rec := testRecognizer(t)
+	d := openDoc(t, scanPDF(t, scanLines, 0, 0))
+	res, err := d.OCR(context.Background(), rec, OCROptions{MaxPixels: 1000})
+	if err == nil || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0].Message, "even at") {
+		t.Fatalf("%v %+v", err, res)
 	}
 }
 
