@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-gfx/gfx/raster"
 	imageops "github.com/go-images/images/ops"
 	"github.com/go-images/ocr"
 	"github.com/go-images/ocr/lstm"
@@ -478,6 +479,43 @@ func TestOCRSaysAPageTooBigEvenAtTheLowestDPI(t *testing.T) {
 	res, err := d.OCR(context.Background(), rec, OCROptions{MaxPixels: 1000})
 	if err == nil || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0].Message, "even at") {
 		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+func TestOCRSaysWhichStepFailed(t *testing.T) {
+	rec := testRecognizer(t)
+	// A document with no pages cannot be written, and that is what the run says.
+	if _, err := New().OCR(context.Background(), rec, OCROptions{}); err == nil || !strings.Contains(err.Error(), "no pages") {
+		t.Errorf("an empty document: %v", err)
+	}
+	boom := errors.New("boom")
+	pdf := scanPDF(t, scanLines, 0, 0)
+
+	defer func(o func([]byte) (*reader.Document, error)) { ocrOpen = o }(ocrOpen)
+	ocrOpen = func([]byte) (*reader.Document, error) { return nil, boom }
+	if _, err := openDoc(t, pdf).OCR(context.Background(), rec, OCROptions{}); !errors.Is(err, boom) {
+		t.Errorf("reading the document back: %v", err)
+	}
+	ocrOpen = reader.Open
+
+	// Text that cannot be read is not a page without text: it is left alone, and
+	// the page says why.
+	defer func(o func(*reader.Document, int) (string, error)) { ocrExtract = o }(ocrExtract)
+	ocrExtract = func(*reader.Document, int) (string, error) { return "", boom }
+	res, err := openDoc(t, pdf).OCR(context.Background(), rec, OCROptions{})
+	if err != nil || !strings.Contains(res.Pages[0].Skipped, "boom") {
+		t.Errorf("unreadable text: %v %+v", err, res)
+	}
+	ocrExtract = extract.Text
+
+	// A page that cannot be drawn is a page error, and with no other page it is
+	// the run's.
+	realRender := ocrRender
+	defer func() { ocrRender = realRender }()
+	ocrRender = func(d *reader.Document, i int, o render.Options) (*raster.Image, error) { return nil, boom }
+	res, err = openDoc(t, pdf).OCR(context.Background(), rec, OCROptions{})
+	if err == nil || len(res.Warnings) != 1 || res.Warnings[0].Kind != OCRPageError || !strings.Contains(res.Warnings[0].Message, "boom") {
+		t.Errorf("a page that cannot be drawn: %v %+v", err, res)
 	}
 }
 

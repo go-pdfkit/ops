@@ -167,7 +167,7 @@ func (d *Doc) OCR(ctx context.Context, rec *lstm.Recognizer, opt OCROptions) (*O
 	if err != nil {
 		return nil, err
 	}
-	src, err := reader.Open(pdf)
+	src, err := ocrOpen(pdf)
 	if err != nil {
 		return nil, err
 	}
@@ -230,12 +230,20 @@ func (d *Doc) OCR(ctx context.Context, rec *lstm.Recognizer, opt OCROptions) (*O
 	return res, nil
 }
 
+// The three steps of a run that read the document back: seams, so a test can make
+// each of them fail, which a document this package wrote almost never does.
+var (
+	ocrOpen    = reader.Open
+	ocrExtract = extract.Text
+	ocrRender  = render.Page
+)
+
 // ocrSkip says why a page is not to be read, or "" if it is.
 func ocrSkip(src *reader.Document, d *Doc, pn int, force bool) string {
 	if force {
 		return ""
 	}
-	text, err := extract.Text(src, pn)
+	text, err := ocrExtract(src, pn)
 	if err != nil {
 		// Unreadable text is not a page without text: reading it could double
 		// what is there, so it is left alone and said so.
@@ -275,7 +283,7 @@ func (d *Doc) ocrPage(ctx context.Context, src *reader.Document, rec *lstm.Recog
 		}
 		warn(pn, OCRDPIReduced, "drawn at %.0f DPI instead of %g, to stay within %d pixels", usedDPI, dpi, maxPixels)
 	}
-	img, rerr := render.Page(src, pn, render.Options{DPI: usedDPI, MaxPixels: maxPixels})
+	img, rerr := ocrRender(src, pn, render.Options{DPI: usedDPI, MaxPixels: maxPixels})
 	if rerr != nil {
 		warn(pn, OCRPageError, "drawing the page at %.0f DPI: %v", usedDPI, rerr)
 		return nil, "", 0, usedDPI, 0, rerr
