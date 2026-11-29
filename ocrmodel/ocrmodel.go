@@ -133,7 +133,11 @@ func fetchFrom(ctx context.Context, client *http.Client, url string, q Quality) 
 // model package lstm can run, not only the pinned two: a caller that was handed
 // a file by its user has already chosen to trust it.
 func Load(data []byte) (*lstm.Recognizer, error) {
-	// traineddata.Parse bounds the size itself (traineddata.MaxFileSize).
+	// Over MaxBytes is refused here, whatever the caller read it with:
+	// traineddata.Parse's own bound is larger than anything this package fetches.
+	if len(data) > MaxBytes {
+		return nil, fmt.Errorf("ocrmodel: the model is %d bytes, over the %d this package loads", len(data), MaxBytes)
+	}
 	m, err := traineddata.Parse(data)
 	if err != nil {
 		return nil, err

@@ -162,7 +162,7 @@ func TestOCRRefusalsSayWhatWentWrong(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	if code, _, msg := exec("ocr", "-model", big, in, out); code == 0 || !strings.Contains(msg, "is over the") {
+	if code, _, msg := exec("ocr", "-model", big, in, out); code == 0 || !strings.Contains(msg, "larger than") {
 		t.Errorf("oversize model: %d %q", code, msg)
 	}
 	// A model file that cannot be read says so.

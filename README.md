@@ -694,7 +694,13 @@ pdfops ocr -model ./eng.traineddata scan.pdf searchable.pdf
 
 * `-dpi` (default 300; BentoPDF's scale 3 is 216), `-binarize` (a pixel above 128
   becomes white, the rest black, as BentoPDF does), `-pages`, `-timeout` for
-  each page (default five minutes, as BentoPDF), `-force`.
+  each page, drawing and reading together (default five minutes, as BentoPDF;
+  a page that is still being drawn when it runs out is a `recognize-timeout`),
+  `-total-timeout` for the whole run (default 30 minutes, negative for none;
+  Ctrl-C cancels too and leaves no output), `-force`.
+* `-max-pixels` is refused above 268 435 456 (2^28). `-model` must be a regular
+  file of at most 32 MiB: a FIFO or a device is refused. The workflow `OCRNode`
+  takes the same bounds from `workflow.Options` (`OCRMaxPixels`, `Timeout`).
 * A page that already has text is **skipped** unless `-force` is given: BentoPDF
   reads it anyway and doubles its text.
 * One page failing is a warning, not the end: `recognize-timeout`,

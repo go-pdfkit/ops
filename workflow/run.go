@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/go-images/ocr/lstm"
 	"github.com/go-pdfkit/ops"
@@ -38,6 +39,15 @@ type Options struct {
 	// Recognizer is the OCR model for an OCRNode. A workflow file cannot make a
 	// run fetch one, so a run without it fails at the first OCRNode.
 	Recognizer *lstm.Recognizer
+
+	// OCRMaxPixels bounds one page an OCRNode draws (ops.OCROptions.MaxPixels).
+	// Zero means that option's own default, sixteen million.
+	OCRMaxPixels int
+
+	// Timeout is a deadline for the whole run, drawing and reading included: a
+	// caller that is a server or a browser tab says how long a file may keep it.
+	// Zero means none beyond the context's own.
+	Timeout time.Duration
 }
 
 // The default bounds of a run.
@@ -166,6 +176,14 @@ func orDefault(n, d int) int {
 // every error; a failing node stops the run with a *NodeError and its Status
 // is Failed in the Result returned beside it.
 func Run(ctx context.Context, w *Workflow, inputs map[string][]File, opt Options) (*Result, error) {
+	if opt.OCRMaxPixels < 0 || opt.Timeout < 0 {
+		return nil, errors.New("workflow: OCRMaxPixels and Timeout cannot be negative")
+	}
+	if opt.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, opt.Timeout)
+		defer cancel()
+	}
 	issues := Check(w)
 	if HasError(issues) {
 		var msgs []string
@@ -226,7 +244,7 @@ func Run(ctx context.Context, w *Workflow, inputs map[string][]File, opt Options
 			}
 			in[c.TargetInput] = append(in[c.TargetInput], got...)
 		}
-		x := &exec{node: n, in: in, st: st, files: inputs[id], sec: secretsFor(opt.Secrets, id), res: res, ctx: ctx, rec: opt.Recognizer}
+		x := &exec{node: n, in: in, st: st, files: inputs[id], sec: secretsFor(opt.Secrets, id), res: res, ctx: ctx, rec: opt.Recognizer, ocrMaxPixels: opt.OCRMaxPixels}
 		st.pending = 0
 		made, err := s.run(x)
 		if err == nil && s.category != Output {
