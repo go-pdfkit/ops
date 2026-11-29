@@ -94,8 +94,11 @@ type OCROptions struct {
 
 // The defaults.
 const (
-	defaultOCRDPI       = 300.0
-	defaultOCRTimeout   = 5 * time.Minute
+	defaultOCRDPI     = 300.0
+	defaultOCRTimeout = 5 * time.Minute
+	// maxUnlimitedDraw is what "no limit" means to the renderer: it is always
+	// given a limit, since a drawing abandoned by its context runs until it.
+	maxUnlimitedDraw    = 30 * time.Minute
 	defaultOCRMaxPixels = 16_000_000
 	// MaxOCRPixels is the ceiling of OCROptions.MaxPixels: 2^28 pixels is a
 	// gigabyte of RGBA, and four bytes of each still fit an int on a 32-bit build.

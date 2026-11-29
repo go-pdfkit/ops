@@ -73,7 +73,8 @@ type DeskewOptions struct {
 	MaxPixels int
 
 	// Timeout bounds the drawing of one page. Zero means five minutes, negative
-	// no limit. A page that is still being drawn when it runs out is reported
+	// no limit of its own: the context's deadline, and past it thirty minutes,
+	// which no drawing is given more of. A page that is still being drawn when it runs out is reported
 	// with [render.ErrTimedOut], not measured on half a picture.
 	Timeout time.Duration
 }
@@ -143,6 +144,11 @@ func SkewAnglesContext(ctx context.Context, pdf []byte, opt DeskewOptions) ([]Pa
 		ropt.MaxDuration = opt.Timeout
 	case opt.Timeout == 0:
 		ropt.MaxDuration = defaultOCRTimeout
+	default:
+		// "No limit" still tells the renderer when to stop: a drawing the context
+		// abandons (see drawContext) runs until the renderer's own limit ends it,
+		// and with none that is never.
+		ropt.MaxDuration = maxUnlimitedDraw
 	}
 	sopt := imageops.SkewOptions{MaxPixels: opt.MaxPixels}
 	out := make([]PageSkew, 0, d.PageCount())
