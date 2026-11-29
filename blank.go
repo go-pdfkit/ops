@@ -109,6 +109,10 @@ func inkFraction(img *raster.Image, tol uint8) float64 {
 	return float64(ink) / float64(img.W*img.H)
 }
 
+// blankMaxBytes is the memory the renderer may hold, beyond the page image, for
+// one page of a blank-page scan.
+const blankMaxBytes = 512 << 20
+
 // BlankPages reports which pages of a file hold almost nothing, counting from
 // one and in order.
 //
@@ -130,11 +134,16 @@ func BlankPages(pdf []byte, opt BlankOptions) ([]int, error) {
 		DPI:           opt.dpi(),
 		MaxPixels:     opt.MaxPixels,
 		NoAnnotations: !opt.KeepAnnotations,
+		// A file somebody else wrote is drawn under both of the renderer's limits,
+		// as every other draw here is: one page may not run for ever or hold what
+		// the default allows an adversarial page to claim.
+		MaxDuration: maxUnlimitedDraw,
+		MaxBytes:    blankMaxBytes,
 	}
 	tol := opt.tolerance()
 	var blank []int
 	for i := 1; i <= d.PageCount(); i++ {
-		img, err := render.Page(d, i, ropt)
+		img, err := ocrRender(d, i, ropt)
 		if err != nil {
 			return nil, fmt.Errorf("page %d: %w", i, err)
 		}
