@@ -178,6 +178,8 @@ type exec struct {
 	res   *Result           // for an output node
 	ctx   context.Context   // the run's, for a node that takes long
 	rec   *lstm.Recognizer  // the OCR model, if the caller supplied one
+
+	ocrMaxPixels int // Options.OCRMaxPixels
 }
 
 func (x *exec) fail(key, format string, a ...any) error {
@@ -630,7 +632,7 @@ func runOCR(x *exec) ([]item, error) {
 		return nil, errors.New("no OCR model: the caller must give Options.Recognizer (pdfops workflow run -model <file.traineddata>)")
 	}
 	return x.each(func(d *ops.Doc) error {
-		res, err := d.OCR(x.ctx, x.rec, ops.OCROptions{DPI: 72 * scale, Binarize: bin})
+		res, err := d.OCR(x.ctx, x.rec, ops.OCROptions{DPI: 72 * scale, Binarize: bin, MaxPixels: x.ocrMaxPixels})
 		if res != nil {
 			for _, w := range res.Warnings {
 				x.res.Issues = append(x.res.Issues, Issue{Warning, x.node.ID, fmt.Sprintf("page %d: %s: %s", w.Page, w.Kind, w.Message)})

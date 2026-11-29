@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/go-images/ocr/lstm"
@@ -41,12 +43,17 @@ func runOCR(c *context, args []string) error {
 	quality := fs.String("quality", "fast", "which model to use: fast or best")
 	model := fs.String("model", "", "a .traineddata file to use instead of the pinned model")
 	fetch := fs.Bool("fetch-model", false, "download the pinned model once, if it is not cached, and keep it (the only time this program uses the network)")
-	maxPixels := fs.Int("max-pixels", 0, "the most pixels one drawn page may have; 0 means 16 million; a larger page is drawn at a lower DPI")
+	maxPixels := fs.Int("max-pixels", 0, "the most pixels one drawn page may have; 0 means 16 million, at most 268435456; a larger page is drawn at a lower DPI")
+	total := fs.Duration("total-timeout", 0, "the most time the whole run may take, every page included; 0 means 30m, negative no limit")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if err := wantArgs(fs, 2, "<in.pdf> <out.pdf>"); err != nil {
 		return err
+	}
+	// The cheap refusals come before the model is read.
+	if *maxPixels < 0 || *maxPixels > ops.MaxOCRPixels {
+		return fmt.Errorf("-max-pixels %d: negative or over the ceiling, which is at most %d", *maxPixels, ops.MaxOCRPixels)
 	}
 	if *lang != "eng" {
 		return fmt.Errorf("-lang %q: only eng is available (the recogniser reads Tesseract LSTM models; for another language pass its .traineddata file with -model)", *lang)
@@ -59,7 +66,19 @@ func runOCR(c *context, args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := d.OCR(stdcontext.Background(), rec, ops.OCROptions{
+	// An interrupt, or the total timeout, cancels the run; the output is written
+	// only after it, so a cancelled run leaves none.
+	ctx, stop := interruptContext()
+	defer stop()
+	if *total >= 0 {
+		if *total == 0 {
+			*total = defaultOCRTotalTimeout
+		}
+		var cancel stdcontext.CancelFunc
+		ctx, cancel = stdcontext.WithTimeout(ctx, *total)
+		defer cancel()
+	}
+	res, err := d.OCR(ctx, rec, ops.OCROptions{
 		DPI: *dpi, Binarize: *binarize, Pages: *pages, Force: *force,
 		Timeout: *timeout, MaxPixels: *maxPixels,
 	})
@@ -70,6 +89,15 @@ func runOCR(c *context, args []string) error {
 		return err
 	}
 	return save(d, fs.Arg(1))
+}
+
+// defaultOCRTotalTimeout bounds a whole run when -total-timeout is not given:
+// -timeout bounds a page, and a document has as many pages as its file says.
+const defaultOCRTotalTimeout = 30 * time.Minute
+
+// interruptContext is cancelled by SIGINT and SIGTERM; a test replaces it.
+var interruptContext = func() (stdcontext.Context, stdcontext.CancelFunc) {
+	return signal.NotifyContext(stdcontext.Background(), os.Interrupt, syscall.SIGTERM)
 }
 
 // fetchModel is the one network call of this verb; a test replaces it.
@@ -87,16 +115,11 @@ func loadRecognizer(c *context, file string, q ocrmodel.Quality, fetch bool) (*l
 		if fetch {
 			return nil, errors.New("-model and -fetch-model together: one says which file, the other to download")
 		}
-		info, err := os.Stat(file)
+		// readBounded opens first and looks at what it opened: a FIFO or a
+		// device (/dev/zero) is refused, and a file is never read past the limit.
+		data, err := readBounded(file, ocrmodel.MaxBytes)
 		if err != nil {
-			return nil, err
-		}
-		if info.Size() > ocrmodel.MaxBytes {
-			return nil, fmt.Errorf("-model %s: %d bytes is over the %d this program reads", file, info.Size(), ocrmodel.MaxBytes)
-		}
-		data, err := os.ReadFile(file)
-		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("-model: %w", err)
 		}
 		return ocrmodel.Load(data)
 	}

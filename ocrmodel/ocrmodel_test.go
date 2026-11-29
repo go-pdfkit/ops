@@ -161,6 +161,13 @@ func TestCachedReportsAnOpenThatFailsForAnotherReason(t *testing.T) {
 	}
 }
 
+func TestLoadEnforcesMaxBytesItself(t *testing.T) {
+	_, err := Load(bytes.Repeat([]byte{1}, MaxBytes+1))
+	if err == nil || !strings.Contains(err.Error(), "over the") {
+		t.Errorf("a model over MaxBytes: %v", err)
+	}
+}
+
 func TestLoadRefusesWhatIsNotAModel(t *testing.T) {
 	_, err := Load([]byte("nope"))
 	_, want := traineddata.Parse([]byte("nope"))

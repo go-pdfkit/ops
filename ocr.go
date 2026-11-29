@@ -74,15 +74,17 @@ type OCROptions struct {
 	Pages string
 	// Force reads pages that already have text. Without it they are skipped.
 	Force bool
-	// Timeout bounds the recognition of one page. Zero means five minutes
-	// (BentoPDF's own); negative means no limit.
+	// Timeout bounds one page, drawing and recognition together; the context's
+	// deadline bounds both as well. Zero means five minutes (BentoPDF's own);
+	// negative means no limit. (Reading the page's existing text, to decide
+	// whether to skip it, is bounded by neither: extract.Text takes no limit.)
 	Timeout time.Duration
 	// PSM is the page segmentation mode: ocr.PSMAuto (the default), PSMBlock or
 	// PSMLine.
 	PSM int
 	// MaxPixels bounds one drawn page, in pixels. Zero means sixteen million,
 	// which is what a browser tab can hold; a page that would be larger is drawn
-	// at a lower DPI, with a warning, rather than refused.
+	// at a lower DPI, with a warning, rather than refused. Above 2^28 is refused.
 	MaxPixels int
 }
 
@@ -91,6 +93,9 @@ const (
 	defaultOCRDPI       = 300.0
 	defaultOCRTimeout   = 5 * time.Minute
 	defaultOCRMaxPixels = 16_000_000
+	// MaxOCRPixels is the ceiling of OCROptions.MaxPixels: 2^28 pixels is a
+	// gigabyte of RGBA, and four bytes of each still fit an int on a 32-bit build.
+	MaxOCRPixels = 1 << 28
 	// minOCRDPI and maxOCRDPI bound the DPI asked for: under 36 nothing is
 	// legible and over 1200 the page is a gigapixel.
 	minOCRDPI = 36.0
@@ -155,6 +160,9 @@ func (d *Doc) OCR(ctx context.Context, rec *lstm.Recognizer, opt OCROptions) (*O
 	maxPixels := opt.MaxPixels
 	if maxPixels < 0 {
 		return nil, errors.New("ops: OCR with a negative pixel limit")
+	}
+	if maxPixels > MaxOCRPixels {
+		return nil, fmt.Errorf("ops: OCR with a pixel limit of %d: at most %d", maxPixels, MaxOCRPixels)
 	}
 	if maxPixels == 0 {
 		maxPixels = defaultOCRMaxPixels
@@ -225,9 +233,20 @@ func (d *Doc) OCR(ctx context.Context, rec *lstm.Recognizer, opt OCROptions) (*O
 	// reason SkewAngles keeps: a caller who checks the exit status is told the
 	// document was made searchable.
 	if read == 0 && failed > 0 {
-		return res, fmt.Errorf("ops: not one of the %d pages could be read; the first warning says: %s", failed, res.Warnings[0].Message)
+		return res, fmt.Errorf("ops: not one of the %d pages could be read; the first failure says: %s", failed, firstFailure(res.Warnings))
 	}
 	return res, nil
+}
+
+// firstFailure is the message of the first warning that is a failure: a
+// dpi-reduced note is not why a page could not be read.
+func firstFailure(ws []OCRWarning) string {
+	for _, w := range ws {
+		if w.Kind != OCRDPIReduced {
+			return w.Message
+		}
+	}
+	return "no reason was recorded"
 }
 
 // The steps of a run that read the document back, and the recogniser: seams, so a
@@ -280,14 +299,39 @@ func (d *Doc) ocrPage(ctx context.Context, src *reader.Document, rec *lstm.Recog
 	if px := bw / 72 * dpi * (bh / 72 * dpi); px > float64(maxPixels) {
 		usedDPI = dpi * math.Sqrt(float64(maxPixels)/px) * 0.999
 		if usedDPI < minOCRDPI {
-			warn(pn, OCRPageError, "the page is %.0f x %.0f points: even at %g DPI it is over %d pixels", bw, bh, minOCRDPI, maxPixels)
+			warn(pn, OCRPageError, "the page is %g x %g points: even at %g DPI it is over %d pixels", bw, bh, minOCRDPI, maxPixels)
 			return nil, "", 0, usedDPI, 0, errors.New("too large")
 		}
 		warn(pn, OCRDPIReduced, "drawn at %.0f DPI instead of %g, to stay within %d pixels", usedDPI, dpi, maxPixels)
 	}
-	img, rerr := ocrRender(src, pn, render.Options{DPI: usedDPI, MaxPixels: maxPixels})
+	// ⛔ The timeout covers drawing AND reading: a page of a few thousand
+	// full-page fills costs seconds to draw, and drawing is the part a hostile
+	// file controls. The page's time ends at the earlier of the timeout and the
+	// context's deadline, and the renderer is told so.
+	start := time.Now()
+	var pageEnd time.Time
+	if timeout > 0 {
+		pageEnd = start.Add(timeout)
+	}
+	if dl, ok := ctx.Deadline(); ok && (pageEnd.IsZero() || dl.Before(pageEnd)) {
+		pageEnd = dl
+	}
+	var draw time.Duration
+	if !pageEnd.IsZero() {
+		if draw = time.Until(pageEnd); draw <= 0 {
+			warn(pn, OCRRecognizeTimeout, "the page's time was over before it was drawn")
+			return nil, "", 0, usedDPI, 0, context.DeadlineExceeded
+		}
+	}
+	img, rerr := ocrRender(src, pn, render.Options{DPI: usedDPI, MaxPixels: maxPixels, MaxDuration: draw})
 	if rerr != nil {
-		warn(pn, OCRPageError, "drawing the page at %.0f DPI: %v", usedDPI, rerr)
+		if errors.Is(rerr, render.ErrTimedOut) {
+			if ctx.Err() == nil {
+				warn(pn, OCRRecognizeTimeout, "drawing the page at %.0f DPI took longer than the %v it had", usedDPI, draw.Round(time.Millisecond))
+			}
+		} else {
+			warn(pn, OCRPageError, "drawing the page at %.0f DPI: %v", usedDPI, rerr)
+		}
 		return nil, "", 0, usedDPI, 0, rerr
 	}
 	gray := lstm.ToGray(imageops.AsRGBA(img))
@@ -295,8 +339,8 @@ func (d *Doc) ocrPage(ctx context.Context, src *reader.Document, rec *lstm.Recog
 		binarize(gray.Pix)
 	}
 	rctx, cancel := ctx, context.CancelFunc(func() {})
-	if timeout > 0 {
-		rctx, cancel = context.WithTimeout(ctx, timeout)
+	if !pageEnd.IsZero() {
+		rctx, cancel = context.WithDeadline(ctx, pageEnd)
 	}
 	page, rerr := ocrRecognize(rctx, rec, gray, ocr.Options{PSM: opt.PSM})
 	cancel()

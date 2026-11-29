@@ -8,6 +8,7 @@ package ops
 import (
 	"fmt"
 	"math"
+	"time"
 
 	imageops "github.com/go-images/images/ops"
 	"github.com/go-pdfkit/reader"
@@ -69,6 +70,11 @@ type DeskewOptions struct {
 	// a file made up cannot be asked to fill memory. Zero leaves each to its
 	// own default.
 	MaxPixels int
+
+	// Timeout bounds the drawing of one page. Zero means five minutes, negative
+	// no limit. A page that is still being drawn when it runs out is reported
+	// with [render.ErrTimedOut], not measured on half a picture.
+	Timeout time.Duration
 }
 
 // The defaults, which are BentoPDF's.
@@ -120,6 +126,12 @@ func SkewAngles(pdf []byte, opt DeskewOptions) ([]PageSkew, error) {
 		return nil, err
 	}
 	ropt := render.Options{DPI: opt.dpi(), MaxPixels: opt.MaxPixels}
+	switch {
+	case opt.Timeout > 0:
+		ropt.MaxDuration = opt.Timeout
+	case opt.Timeout == 0:
+		ropt.MaxDuration = defaultOCRTimeout
+	}
 	sopt := imageops.SkewOptions{MaxPixels: opt.MaxPixels}
 	out := make([]PageSkew, 0, d.PageCount())
 	for i := 1; i <= d.PageCount(); i++ {
