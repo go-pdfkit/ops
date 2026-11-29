@@ -65,7 +65,7 @@ jobs:
       # that installs them.
       - name: Install poppler and qpdf, the foreign judges the render and signature tests print by
         run: |
-          GOBIN=/usr/local/bin go install github.com/go-fleettools/fleettools/cmd/aptneed@v0.190.0
+          GOBIN=/usr/local/bin go install github.com/go-fleettools/fleettools/cmd/aptneed@latest
           sudo aptneed --need pdftoppm --need pdfsig --need qpdf --need openssl poppler-utils qpdf openssl
           pdfsig -v
           qpdf --version
