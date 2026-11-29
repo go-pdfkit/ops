@@ -721,6 +721,25 @@ address (`tessdata_fast` 4.1.0, 3.9 MB, or `tessdata_best` with `-quality best`,
 SHA-256 is the pinned one. Without either, `ocr` stops and says what to do.
 Package `ocrmodel` is that logic for other programs.
 
+**Measured against Tesseract 5.5.4** (same `tessdata_fast` 4.1.0 model, both
+read back with poppler's `pdftotext`; scans from
+[tesseract-ocr/test](https://github.com/tesseract-ocr/test), Apache-2.0, 300 dpi):
+
+| scan | reader | CER | WER |
+|---|---|---|---|
+| phototest (640x480) | `pdfops ocr` | 0.0% | 0.0% |
+| phototest | `tesseract ... pdf` | 0.0% | 0.0% |
+| eurotext (1024x800, several languages, read as English) | `pdfops ocr` | 2.4% | 10.6% |
+| eurotext | `tesseract ... pdf` | 2.2% | 10.6% |
+
+Our text and Tesseract's differ by 0.5% CER on eurotext. Word boxes against
+Tesseract's hOCR: 60 of 60 words matched on phototest (median centre offset
+0.84 pt across, 0.00 pt down, width 1.4 pt) and 64 of 66 on eurotext (0.59 pt,
+0.15 pt, 1.0 pt). Time, one core, in-process model against a process that loads
+its model each run: 0.14 s against 0.15 s (phototest) and 0.26 s against 0.22 s
+(eurotext), **indicative only**: measured at a 1-minute load of 13.5, above the
+limit for a measurement, and to be repeated when the machine is quiet.
+
 `outlinetext` writes the text as vector paths, so no font is left in the page
 (the "font to outline" step a printer asks for). Library: `Doc.OutlineText`.
 
