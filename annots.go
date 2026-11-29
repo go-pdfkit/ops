@@ -356,7 +356,7 @@ func searchNameTree(src *reader.Document, node reader.Dict, name string, depth i
 // flattenAnnots draws each of a page's annotations where it sits, using the
 // appearance the file already carries, and returns the content and the
 // resources needed to draw them.
-func (d *Doc) flattenAnnots(w *reader.Writer, p Page, src reader.Dict) ([]byte, reader.Dict) {
+func (d *Doc) flattenAnnots(w *reader.Writer, p Page, src reader.Dict, taken map[reader.Name]bool) ([]byte, reader.Dict) {
 	list, ok := d.annotsOf(p, src)
 	if !ok {
 		return nil, nil
@@ -380,7 +380,7 @@ func (d *Doc) flattenAnnots(w *reader.Writer, p Page, src reader.Dict) ([]byte, 
 		if !ok {
 			continue
 		}
-		name := reader.Name(fmt.Sprintf("PdfopsAn%d", i))
+		name := freeResourceName(taken, fmt.Sprintf("PdfopsAn%d", i))
 		xobjects[name] = w.Copy(p.src, stream)
 		content.WriteString("q ")
 		writeMatrix(&content, m)

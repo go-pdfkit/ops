@@ -29,7 +29,20 @@ const (
 	maxInvisibleAngle = 36000
 	// glyphlessName is the font's name in a page's resources.
 	glyphlessName = "PdfopsGL"
+	// minInvisibleSide is the smallest width or height of a word's box, in user
+	// units. A thousandth of a point is far below a pixel of any scan, and well
+	// above where a content stream's numbers stop being plain decimals.
+	minInvisibleSide = 1e-3
+	// minInvisibleTz and maxInvisibleTz bound the horizontal scaling, in percent.
+	minInvisibleTz = 0.01
+	maxInvisibleTz = 1e6
 )
+
+// invisibleScale is the horizontal scaling, in percent, that makes n codes of
+// half an em, at a font size of the box's height, as wide as the box.
+func invisibleScale(box [4]float64, n int) float64 {
+	return 100 * (box[2] - box[0]) / (0.5 * (box[3] - box[1]) * float64(n))
+}
 
 // A Word is one recognised word to be made searchable.
 //
@@ -79,7 +92,15 @@ func (d *Doc) AddInvisibleText(page int, words []Word) error {
 			return fmt.Errorf("ops: word %d: %w", i+1, err)
 		}
 	}
-	p.invisible = append(slices.Clip(p.invisible), words...)
+	// ⛔ A page's list is APPENDED to in place only when this document made it:
+	// pages are copied between documents (Append) and a copy shares the backing
+	// array, so another document's list is cloned first. Recopying on every call
+	// made n calls on one page cost n squared.
+	if p.invisibleOwner != d {
+		p.invisible = slices.Clone(p.invisible)
+		p.invisibleOwner = d
+	}
+	p.invisible = append(p.invisible, words...)
 	return nil
 }
 
@@ -117,8 +138,17 @@ func checkWord(w Word) error {
 			return fmt.Errorf("the box %v is not finite and within %g", w.Box, maxInvisibleCoord)
 		}
 	}
-	if !(w.Box[2] > w.Box[0]) || !(w.Box[3] > w.Box[1]) {
-		return fmt.Errorf("the box %v has no width or no height", w.Box)
+	if !(w.Box[2]-w.Box[0] >= minInvisibleSide) || !(w.Box[3]-w.Box[1] >= minInvisibleSide) {
+		return fmt.Errorf("the box %v has no width or no height, or one under %g user units", w.Box, minInvisibleSide)
+	}
+	// The horizontal scaling that fits the word to its box. Outside this range
+	// the number is either 0, which a viewer reads as "no text", or so far from
+	// anything a page has that it is not a recognised word.
+	n := utf8.RuneCountInString(w.Text)
+	tz := invisibleScale(w.Box, n)
+	if !(tz >= minInvisibleTz) || !(tz <= maxInvisibleTz) {
+		return fmt.Errorf("the box %v fits %d characters at a horizontal scaling of %g%%, outside %g%% to %g%%",
+			w.Box, n, tz, minInvisibleTz, maxInvisibleTz)
 	}
 	if math.IsNaN(w.Angle) || math.Abs(w.Angle) > maxInvisibleAngle {
 		return fmt.Errorf("the angle %v is not finite and within %d degrees", w.Angle, maxInvisibleAngle)
@@ -279,14 +309,13 @@ func (g *glyphless) toUnicode() []byte {
 // size of the box's height, and a horizontal scaling that makes the width of
 // its codes, each half an em, the width of the box. Rendering mode 3 paints
 // nothing.
-func (g *glyphless) invisibleContent(words []Word) []byte {
+func (g *glyphless) invisibleContent(words []Word, font reader.Name) []byte {
 	var b bytes.Buffer
 	b.WriteString("q\nBT\n3 Tr\n")
 	for _, w := range words {
 		h := w.Box[3] - w.Box[1]
-		width := w.Box[2] - w.Box[0]
 		n := utf8.RuneCountInString(w.Text)
-		tz := 100 * width / (0.5 * h * float64(n))
+		tz := invisibleScale(w.Box, n)
 		rad := w.Angle * math.Pi / 180
 		// A quarter turn is exactly 0 and 1, not 6e-17 and 1: those digits
 		// would be written out in full, in every word of a rotated page.
@@ -296,8 +325,8 @@ func (g *glyphless) invisibleContent(words []Word) []byte {
 		x := w.Box[0] - sin*0.2*h
 		y := w.Box[1] + cos*0.2*h
 		fmt.Fprintf(&b, "/%s %s Tf %s Tz %s %s %s %s %s %s Tm <",
-			glyphlessName, number(h), number(tz),
-			number(cos), number(sin), number(-sin), number(cos), number(x), number(y))
+			font, number(fixed(h)), number(fixed(tz)),
+			number(cos), number(sin), number(-sin), number(cos), number(fixed(x)), number(fixed(y)))
 		for _, r := range w.Text {
 			fmt.Fprintf(&b, "%04X", g.codes[r])
 		}
@@ -309,7 +338,12 @@ func (g *glyphless) invisibleContent(words []Word) []byte {
 
 // snap rounds away the noise of a trigonometric function: nothing is drawn
 // at a precision of a millionth.
-func snap(v float64) float64 { return math.Round(v*1e9)/1e9 + 0 } // + 0 turns -0 into 0
+func snap(v float64) float64 { return math.Round(v*1e6)/1e6 + 0 } // + 0 turns -0 into 0
+
+// fixed rounds to the five decimals PDF readers keep of a real: Acrobat reads
+// no more, and a number such as 4.0000000000000006e-13 would otherwise be
+// spelled out in thirty digits.
+func fixed(v float64) float64 { return math.Round(v*1e5)/1e5 + 0 }
 
 // glyphlessTrueType builds the font's file: a TrueType font of two glyphs, both
 // empty, in a thousand units to the em, each half an em wide. Built rather than

@@ -317,7 +317,7 @@ func (d *Doc) borrowedExtras(w *reader.Writer, p Page, src reader.Dict) ([]byte,
 	var content []byte
 	resources := reader.Dict{}
 	if d.flatten {
-		flat, res := d.flattenAnnots(w, p, src)
+		flat, res := d.flattenAnnots(w, p, src, d.takenNames(p, src, "XObject"))
 		content = append(content, flat...)
 		resources = mergeResources(resources, res)
 	}
@@ -327,7 +327,7 @@ func (d *Doc) borrowedExtras(w *reader.Writer, p Page, src reader.Dict) ([]byte,
 	// annotation that was flattened into it, and UNDER a watermark that is
 	// meant to be over everything.
 	if len(p.pictures) > 0 {
-		pics, res := placedContent(w, p)
+		pics, res := placedContent(w, p, d.takenNames(p, src, "XObject"))
 		content = append(content, pics...)
 		resources = mergeResources(resources, res)
 	}
@@ -339,9 +339,12 @@ func (d *Doc) borrowedExtras(w *reader.Writer, p Page, src reader.Dict) ([]byte,
 	// The recognised words of a scan go over the marks, so that nothing drawn
 	// by this package hides them from a viewer's search. They paint nothing.
 	if len(p.invisible) > 0 && d.glyphless != nil {
-		content = append(content, d.glyphless.invisibleContent(p.invisible)...)
+		// ⛔ A name the page does not already have: a second pass over a page
+		// that carries the first pass's words must not replace their font.
+		name := freeResourceName(d.takenNames(p, src, "Font"), glyphlessName)
+		content = append(content, d.glyphless.invisibleContent(p.invisible, name)...)
 		resources = mergeResources(resources, reader.Dict{
-			"Font": reader.Dict{reader.Name(glyphlessName): d.glyphless.font(w)},
+			"Font": reader.Dict{name: d.glyphless.font(w)},
 		})
 	}
 	// ⛔ THE REDACTION FILL IS LAST, OVER EVERYTHING, and it goes through here
