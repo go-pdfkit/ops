@@ -72,3 +72,16 @@ func TestHOCRPageWithNoAreaHasNoWords(t *testing.T) {
 		t.Errorf("zero-height page gave %v", ws)
 	}
 }
+
+func TestHOCRNestedSpansAndLinesWithoutABaseline(t *testing.T) {
+	pages, err := parseHOCR(`<div class="ocr_page" title="bbox 0 0 10 10">` +
+		`<span class="ocr_line" title="bbox 0 0 10 10"><span class="ocrx_word" title="bbox 1 1 5 5"><span>He</span>llo</span></span>` +
+		`<span class="ocr_line" title="baseline x 0"><span class="ocrx_word" title="bbox 1 6 5 9">b</span></span></div>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := pages[0].words
+	if len(ws) != 2 || ws[0].text != "Hello" || ws[1].text != "b" || ws[0].slope != 0 || ws[1].slope != 0 {
+		t.Errorf("words = %+v", ws)
+	}
+}
