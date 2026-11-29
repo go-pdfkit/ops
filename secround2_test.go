@@ -163,6 +163,25 @@ func TestDeskewCapsAPageAtTheContextDeadline(t *testing.T) {
 	}
 }
 
+// "No limit" is not a drawing the renderer is never told to stop: a context
+// that ends abandons the drawing (see drawContext), and one the renderer was
+// given no limit for would run for ever. The renderer is always given one.
+func TestDeskewNoLimitStillGivesTheRendererALimit(t *testing.T) {
+	var asked time.Duration
+	old := ocrRender
+	t.Cleanup(func() { ocrRender = old })
+	ocrRender = func(d *reader.Document, i int, o render.Options) (*raster.Image, error) {
+		asked = o.MaxDuration
+		return old(d, i, o)
+	}
+	if _, err := scanned(t, 1).Deskew(DeskewOptions{Timeout: -1, DPI: 36}); err != nil {
+		t.Fatal(err)
+	}
+	if asked != maxUnlimitedDraw {
+		t.Errorf("the renderer was given %v for a negative Timeout, want %v", asked, maxUnlimitedDraw)
+	}
+}
+
 // A drawing that ends because the context ended (the renderer's limit is the
 // context's) is the context's error, not a page that could not be measured.
 func TestDeskewDrawingEndedByTheContextIsTheContextsError(t *testing.T) {
