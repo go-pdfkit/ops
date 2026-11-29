@@ -185,45 +185,51 @@ func (p *wordJSON) pages() error {
 		if entries++; entries > maxJSONPages {
 			return fmt.Errorf("more than %d pages", maxJSONPages)
 		}
-		if err := p.delim('{'); err != nil {
+		if err := p.entry(); err != nil {
 			return err
 		}
-		n := 0
-		var ws []ops.Word
-		for p.dec.More() {
-			key, err := p.dec.Token()
+	}
+	return p.delim(']')
+}
+
+// entry reads one {"page": n, "words": [...]}.
+func (p *wordJSON) entry() error {
+	if err := p.delim('{'); err != nil {
+		return err
+	}
+	n := 0
+	var ws []ops.Word
+	for p.dec.More() {
+		key, err := p.dec.Token()
+		if err != nil {
+			return err
+		}
+		switch key {
+		case "page":
+			if err := p.dec.Decode(&n); err != nil {
+				return err
+			}
+		case "words":
+			open, err := p.dec.Token()
 			if err != nil {
 				return err
 			}
-			switch key {
-			case "page":
-				if err := p.dec.Decode(&n); err != nil {
-					return err
-				}
-			case "words":
-				open, err := p.dec.Token()
-				if err != nil {
-					return err
-				}
-				if open == nil {
-					continue // null: no words
-				}
-				if d, ok := open.(json.Delim); !ok || d != '[' {
-					return fmt.Errorf("words is not an array")
-				}
-				if ws, err = p.words(); err != nil {
-					return err
-				}
-			default:
-				return fmt.Errorf("json: unknown field %q", key)
+			if open == nil {
+				continue // null: no words
 			}
+			if d, ok := open.(json.Delim); !ok || d != '[' {
+				return fmt.Errorf("words is not an array")
+			}
+			if ws, err = p.words(); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("json: unknown field %q", key)
 		}
-		if err := p.delim('}'); err != nil {
-			return err
-		}
-		p.add(n, ws)
 	}
-	return p.delim(']')
+	// An error here discards everything gathered, so the entry may be added first.
+	p.add(n, ws)
+	return p.delim('}')
 }
 
 // words reads the words of an array whose '[' has been read.
@@ -242,10 +248,8 @@ func (p *wordJSON) words() ([]ops.Word, error) {
 		}
 		out = append(out, ops.Word{Text: w.Text, Box: w.Box, Angle: w.Angle})
 	}
-	if err := p.delim(']'); err != nil {
-		return nil, err
-	}
-	return out, nil
+	// The closing bracket is read last; on an error the words are never used.
+	return out, p.delim(']')
 }
 
 // An hOCR page: its own pixel box, and its words in those pixels.
