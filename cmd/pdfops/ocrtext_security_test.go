@@ -202,6 +202,19 @@ func TestAWordListCutAnywhereIsRefusedAsCut(t *testing.T) {
 	}
 }
 
+// A page's own list over the cap reports the cap, not what the decoder finds
+// when it reads on from the middle of the array.
+func TestAPageEntryOverTheWordCapNamesTheCap(t *testing.T) {
+	oldW := maxJSONWords
+	defer func() { maxJSONWords = oldW }()
+	maxJSONWords = 3
+	w := `{"text":"a","box":[0,0,1,1]}`
+	in := `{"pages":[{"page":1,"words":[` + w + `,` + w + `,` + w + `,` + w + `]}]}`
+	if _, err := parseWordJSON([]byte(in), 1); err == nil || !strings.Contains(err.Error(), "more than 3 words") {
+		t.Errorf("%v", err)
+	}
+}
+
 func TestAWordListOfTheWrongShapeNamesWhatItFound(t *testing.T) {
 	for in, want := range map[string]string{
 		`{"pages":[1]}`:             `expected "{", found 1`,
@@ -209,6 +222,7 @@ func TestAWordListOfTheWrongShapeNamesWhatItFound(t *testing.T) {
 		`{"pages":[{"words":[1]}]}`: "cannot unmarshal",
 		`{"pages":[{"page":{}}]}`:   "cannot unmarshal",
 		`{"pages":[{"words":7}]}`:   "words is not an array",
+		`{"pages":[{"words":}]}`:    "missing value after object key",
 	} {
 		if _, err := parseWordJSON([]byte(in), 1); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want one naming %q", in, err, want)

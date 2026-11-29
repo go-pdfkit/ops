@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"math"
@@ -211,14 +212,12 @@ func (p *wordJSON) entry() error {
 			}
 		case "words":
 			open, err := p.dec.Token()
-			if err != nil {
-				return err
-			}
-			if open == nil {
+			if err == nil && open == nil {
 				continue // null: no words
 			}
+			// A token that could not be read is nil too, so it lands here with its error.
 			if d, ok := open.(json.Delim); !ok || d != '[' {
-				return fmt.Errorf("words is not an array")
+				return errors.Join(err, fmt.Errorf("words is not an array"))
 			}
 			if ws, err = p.words(); err != nil {
 				return err
