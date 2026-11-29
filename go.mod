@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/go-authn/cms v0.2.2
 	github.com/go-authn/pkcs12 v0.1.1
-	github.com/go-gfx/gfx v0.42.1-0.20261129061809-da9b285ae19a
+	github.com/go-gfx/gfx v0.42.1-0.20261129092831-cf3a4dd054a1
 	github.com/go-images/images v0.5.0
 	github.com/go-images/jpeg v0.3.0
 	github.com/go-images/ocr v0.2.0
@@ -17,8 +17,8 @@ require (
 	github.com/go-pdfkit/extract v0.11.1-0.20261129065247-e7931a9b5ff9
 	github.com/go-pdfkit/forms v0.6.0
 	github.com/go-pdfkit/pdffont v0.4.0
-	github.com/go-pdfkit/reader v0.20.0
-	github.com/go-pdfkit/render v0.71.1-0.20261129064537-158048cdf59f
+	github.com/go-pdfkit/reader v0.20.1-0.20261129085507-2fe1f734eac7
+	github.com/go-pdfkit/render v0.71.1-0.20261129100246-26acfcaad5e5
 	github.com/go-pdfkit/xfa v0.22.0
 	github.com/go-richdoc/markdown v0.13.0
 	github.com/go-richdoc/richdoc v0.10.0
