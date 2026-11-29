@@ -123,6 +123,70 @@ func TestOCRDrawingIsInsideTheContextDeadline(t *testing.T) {
 	}
 }
 
+// A page whose time is over before it is drawn is a timeout, not a drawing.
+func TestOCRPageWithNoTimeLeftIsATimeout(t *testing.T) {
+	rec := stubRecognize(t)
+	d := openDoc(t, slowPage(t))
+	drawn := false
+	old := ocrRender
+	t.Cleanup(func() { ocrRender = old })
+	ocrRender = func(src *reader.Document, i int, o render.Options) (*raster.Image, error) {
+		drawn = true
+		return old(src, i, o)
+	}
+	res, err := d.OCR(context.Background(), rec, OCROptions{Timeout: time.Nanosecond})
+	if err == nil || drawn {
+		t.Errorf("err=%v, drawn=%v: a page with no time left was drawn", err, drawn)
+	}
+	if len(res.Warnings) == 0 || res.Warnings[0].Kind != OCRRecognizeTimeout {
+		t.Errorf("warnings: %+v", res.Warnings)
+	}
+}
+
+// When the CONTEXT ends the draw, that is the caller's cancellation, not a
+// page warning.
+func TestOCRContextEndingTheDrawIsNotAPageWarning(t *testing.T) {
+	rec := stubRecognize(t)
+	d := openDoc(t, slowPage(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	old := ocrRender
+	t.Cleanup(func() { ocrRender = old })
+	ocrRender = func(*reader.Document, int, render.Options) (*raster.Image, error) {
+		cancel()
+		return nil, render.ErrTimedOut
+	}
+	res, err := d.OCR(ctx, rec, OCROptions{})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+	if len(res.Warnings) != 0 {
+		t.Errorf("warnings: %+v", res.Warnings)
+	}
+}
+
+// The page's time covers recognition too: what is left of it after the draw.
+func TestOCRRecognitionSharesThePageTimeout(t *testing.T) {
+	rec := stubRecognize(t)
+	ocrRecognize = func(ctx context.Context, _ *lstm.Recognizer, _ image.Image, _ ocr.Options) (*ocr.Page, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	d := openDoc(t, probePDF(t, reader.Array{reader.Integer(0), reader.Integer(0), reader.Integer(100), reader.Integer(100)}, nil, []byte("0 0 10 10 re f\n")))
+	res, err := d.OCR(context.Background(), rec, OCROptions{Timeout: 2 * time.Second, DPI: 36})
+	if err == nil || len(res.Warnings) == 0 || res.Warnings[len(res.Warnings)-1].Kind != OCRRecognizeTimeout {
+		t.Errorf("err=%v warnings=%+v", err, res.Warnings)
+	}
+}
+
+func TestFirstFailureSkipsTheDPINote(t *testing.T) {
+	if got := firstFailure([]OCRWarning{{Kind: OCRDPIReduced, Message: "a"}, {Kind: OCRPageError, Message: "b"}}); got != "b" {
+		t.Errorf("got %q", got)
+	}
+	if got := firstFailure([]OCRWarning{{Kind: OCRDPIReduced, Message: "a"}}); !strings.Contains(got, "no reason") {
+		t.Errorf("got %q", got)
+	}
+}
+
 func TestOCRMaxPixelsHasACeiling(t *testing.T) {
 	rec := stubRecognize(t)
 	d := openDoc(t, probePDF(t, reader.Array{reader.Integer(0), reader.Integer(0), reader.Integer(100), reader.Integer(100)}, nil, []byte("0 0 10 10 re f\n")))

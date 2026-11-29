@@ -246,9 +246,6 @@ func firstFailure(ws []OCRWarning) string {
 			return w.Message
 		}
 	}
-	if len(ws) > 0 {
-		return ws[0].Message
-	}
 	return "no reason was recorded"
 }
 
@@ -322,9 +319,7 @@ func (d *Doc) ocrPage(ctx context.Context, src *reader.Document, rec *lstm.Recog
 	var draw time.Duration
 	if !pageEnd.IsZero() {
 		if draw = time.Until(pageEnd); draw <= 0 {
-			if ctx.Err() == nil {
-				warn(pn, OCRRecognizeTimeout, "the page's time was over before it was drawn")
-			}
+			warn(pn, OCRRecognizeTimeout, "the page's time was over before it was drawn")
 			return nil, "", 0, usedDPI, 0, context.DeadlineExceeded
 		}
 	}
