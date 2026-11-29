@@ -6,8 +6,9 @@ require (
 	github.com/go-authn/cms v0.2.2
 	github.com/go-authn/pkcs12 v0.1.1
 	github.com/go-gfx/gfx v0.41.2
-	github.com/go-images/images v0.3.1
+	github.com/go-images/images v0.5.0
 	github.com/go-images/jpeg v0.3.0
+	github.com/go-images/ocr v0.2.0
 	github.com/go-ooxml/ooxml v0.8.0
 	github.com/go-ooxml/opc v0.2.1
 	github.com/go-opentype/fonts v0.14.0
@@ -42,6 +43,7 @@ require (
 	github.com/go-richdoc/html v0.3.0 // indirect
 	github.com/go-simd/floats v0.34.0 // indirect
 	github.com/go-simd/highway v0.0.14 // indirect
+	github.com/go-simd/int8dot v0.1.0 // indirect
 	github.com/go-sourcemap/sourcemap v2.1.4+incompatible // indirect
 	github.com/go-webengine/engine v0.18.1 // indirect
 	github.com/go-webengine/esbuildsandbox v0.1.0 // indirect
@@ -53,7 +55,7 @@ require (
 	github.com/tannevaled/gobig2 v0.2.0 // indirect
 	github.com/yuin/goldmark v1.8.7 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
-	golang.org/x/image v0.47.0 // indirect
+	golang.org/x/image v0.48.0 // indirect
 	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 )

@@ -120,8 +120,8 @@ func TestMapping(t *testing.T) {
 		}
 	}
 	// The 76 keys of BentoPDF's nodeRegistry: 74 node types, plus its two
-	// legacy Download names; 29 types run here (31 rows), 45 do not.
-	if len(m) != 76 || covered != 31 || no != 45 {
+	// legacy Download names; 30 types run here (32 rows), 44 do not.
+	if len(m) != 76 || covered != 32 || no != 44 {
 		t.Fatalf("%d rows: %d covered, %d without a verb", len(m), covered, no)
 	}
 	for tp := range unsupported {

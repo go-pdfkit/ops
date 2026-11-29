@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/go-pdfkit/ops/ocrmodel"
 	"github.com/go-pdfkit/ops/workflow"
 )
 
@@ -111,6 +112,8 @@ func workflowRun(c *context, args []string) error {
 	fs := flags("workflow run")
 	out := fs.String("o", "", "where to write the result: a PDF, or a ZIP when there are several")
 	secretsPath := fs.String("secrets", "", "a JSON file of passwords, {\"nodeId\":{\"userPassword\":\"…\"}}")
+	modelPath := fs.String("model", "", "a .traineddata file for an OCR node")
+	fetchModel := fs.Bool("fetch-model", false, "download the pinned OCR model once if an OCR node needs it and it is not cached")
 	pos, err := interspersed(fs, args)
 	if err != nil {
 		return err
@@ -133,6 +136,17 @@ func workflowRun(c *context, args []string) error {
 		return errors.New("the workflow cannot run")
 	}
 	opt := workflow.Options{Secrets: map[string]map[string]string{}}
+	// ⛔ The OCR model is looked for only when the workflow has an OCR node, and
+	// fetched only when -fetch-model says so: a workflow file never makes this
+	// program open a connection.
+	for _, n := range w.Nodes {
+		if n.Type == "OCRNode" {
+			if opt.Recognizer, err = loadRecognizer(c, *modelPath, ocrmodel.Fast, *fetchModel); err != nil {
+				return err
+			}
+			break
+		}
+	}
 	if *secretsPath != "" {
 		if opt.Secrets, err = readSecrets(*secretsPath); err != nil {
 			return err

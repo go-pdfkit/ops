@@ -162,8 +162,8 @@ func TestIDsAreQuotedAndPrintable(t *testing.T) {
 		}
 	}
 	// An unsupported node type is quoted.
-	for _, i := range Check(WF([]Node{N("a", "OCRNode")})) {
-		if strings.Contains(i.Message, "OCRNode has") {
+	for _, i := range Check(WF([]Node{N("a", "CropNode")})) {
+		if strings.Contains(i.Message, "CropNode has") {
 			t.Fatal(i.Message)
 		}
 	}

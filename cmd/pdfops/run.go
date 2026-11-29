@@ -35,7 +35,7 @@ type context struct {
 // commands lists the verbs in the order the help prints them.
 var commands = []command{
 	{"merge", "<out.pdf> <in.pdf> [in.pdf …]", "join files, in the order given", runMerge},
-	{"workflow", "(check <wf.json> | nodes | run [-secrets <file.json>] -o <out> <wf.json> <in.pdf> …)", "run a BentoPDF workflow file: a graph of these verbs", runWorkflow},
+	{"workflow", "(check <wf.json> | nodes | run [-secrets <file.json>] [-model <file.traineddata> | -fetch-model] -o <out> <wf.json> <in.pdf> …)", "run a BentoPDF workflow file: a graph of these verbs", runWorkflow},
 	{"select", "-pages <range> <in.pdf> <out.pdf>", "keep the pages a range names, in its order", runSelect},
 	{"delete", "-pages <range> <in.pdf> <out.pdf>", "drop the pages a range names", runDelete},
 	{"reverse", "<in.pdf> <out.pdf>", "put the pages in the opposite order", runReverse},
@@ -73,6 +73,7 @@ var commands = []command{
 	{"textcolour", "-to <#rrggbb> [-pages <range>] <in.pdf> <out.pdf>", "paint the text one colour, leaving the rest of the page alone", runTextColour},
 	{"outlinetext", "[-pages <range>] <in.pdf> <out.pdf>", "write the text as vector paths, so no font is left (font to outline)", runOutlineText},
 	{"ocrtext", "(-words <words.json> | -hocr <page.hocr>) [-page <n>] <in.pdf> <out.pdf>", "make a scan searchable: draw a recogniser's words over it, invisibly", runOCRText},
+	{"ocr", "[-lang eng] [-dpi <n>] [-binarize] [-pages <range>] [-force] [-timeout <d>] [-quality fast|best | -model <file.traineddata>] [-fetch-model] <in.pdf> <out.pdf>", "read a scan and write it searchable: recognise the words and draw them over it, invisibly", runOCR},
 	{"strip", "[-annotations] [-bookmarks] <in.pdf> <out.pdf>", "write the file without its metadata", runStrip},
 	{"sanitize", "<in.pdf> <out.pdf>", "remove what runs rather than shows: scripts, launching, embedded files", runSanitize},
 	{"outline", "(-drop | -from <toc.txt>) <in.pdf> <out.pdf>", "replace or remove the bookmarks", runOutline},

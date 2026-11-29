@@ -1,12 +1,14 @@
 package workflow
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/go-images/ocr/lstm"
 	"github.com/go-pdfkit/ops"
 	"github.com/go-pdfkit/reader"
 )
@@ -99,6 +101,7 @@ var nodes = map[string]*spec{
 	"CompressNode":      {label: "Compress", category: Optimize, in: pdfIn, out: pdfOut, ignored: []string{"compressionLevel", "targetKilobytes", "convertToGrayscale"}, verb: "Doc.Compress", run: runCompress},
 	"DeskewNode":        {label: "Deskew", category: Optimize, in: pdfIn, out: pdfOut, verb: "Doc.Deskew", run: runDeskew},
 	"FontToOutlineNode": {label: "Font to Outline", category: Optimize, in: pdfIn, out: pdfOut, verb: "Doc.OutlineText", run: runOutline},
+	"OCRNode":           {label: "OCR", category: Organize, in: pdfIn, out: pdfOut, ignored: []string{"whitelist"}, verb: "Doc.OCR", run: runOCR},
 	"RepairNode":        {label: "Repair", category: Optimize, in: pdfIn, out: pdfOut, verb: "open (the reader repairs on open)", run: runPass},
 
 	"EncryptNode": {label: "Encrypt", category: Secure, in: pdfIn, out: pdfOut, verb: "Doc.Encrypt", run: runEncrypt},
@@ -122,7 +125,7 @@ var unsupported = map[string]Category{
 	"WpsToPdfNode": Input, "PagesToPdfNode": Input, "OdgToPdfNode": Input, "PubToPdfNode": Input,
 	"VsdToPdfNode": Input,
 
-	"TableOfContentsNode": Organize, "OCRNode": Organize, "FixPageSizeNode": Organize,
+	"TableOfContentsNode": Organize, "FixPageSizeNode": Organize,
 
 	"CropNode": Edit, "GreyscaleNode": Edit, "InvertColorsNode": Edit, "ScannerEffectNode": Edit,
 	"AdjustColorsNode": Edit, "BackgroundColorNode": Edit, "HeaderFooterNode": Edit,
@@ -173,6 +176,8 @@ type exec struct {
 	files []File            // for an input node
 	sec   map[string]string // the secrets the caller supplied for this node
 	res   *Result           // for an output node
+	ctx   context.Context   // the run's, for a node that takes long
+	rec   *lstm.Recognizer  // the OCR model, if the caller supplied one
 }
 
 func (x *exec) fail(key, format string, a ...any) error {
@@ -594,6 +599,43 @@ func runDeskew(x *exec) ([]item, error) {
 	}
 	return x.each(func(d *ops.Doc) error {
 		_, err := d.Deskew(ops.DeskewOptions{Threshold: th, DPI: dpi})
+		return err
+	})
+}
+
+// runOCR is BentoPDF's OCRNode (src/js/workflow/nodes/ocr-node.ts): language,
+// resolution (a scale on 72 DPI, 1 to 4, shown as '3.0'), binarize, whitelist.
+//
+// The language must be eng and the whitelist cannot be honoured (see Doc.OCR),
+// and the recogniser is the caller's: a workflow file must not make a program
+// download a model, so without Options.Recognizer the node fails, saying so.
+// A page that cannot be read is a warning in Result.Issues, as in BentoPDF.
+func runOCR(x *exec) ([]item, error) {
+	lang, err := x.text("language", "eng")
+	if err != nil {
+		return nil, err
+	}
+	if lang != "eng" {
+		return nil, x.fail("language", "%q: only eng is available", lang)
+	}
+	scale, err := x.number("resolution", 3, 1, 4)
+	if err != nil {
+		return nil, err
+	}
+	bin, err := x.flag("binarize", false)
+	if err != nil {
+		return nil, err
+	}
+	if x.rec == nil {
+		return nil, errors.New("no OCR model: the caller must give Options.Recognizer (pdfops workflow run -model <file.traineddata>)")
+	}
+	return x.each(func(d *ops.Doc) error {
+		res, err := d.OCR(x.ctx, x.rec, ops.OCROptions{DPI: 72 * scale, Binarize: bin})
+		if res != nil {
+			for _, w := range res.Warnings {
+				x.res.Issues = append(x.res.Issues, Issue{Warning, x.node.ID, fmt.Sprintf("page %d: %s: %s", w.Page, w.Kind, w.Message)})
+			}
+		}
 		return err
 	})
 }
