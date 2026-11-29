@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-images/ocr/traineddata"
 )
@@ -89,6 +90,74 @@ func TestFetchFromSaysATruncatedBodyIsNotAWrongDigest(t *testing.T) {
 	_, err := fetchFrom(context.Background(), srv.Client(), srv.URL, Fast)
 	if err == nil || errors.Is(err, ErrDigest) {
 		t.Errorf("a body cut short: %v", err)
+	}
+}
+
+// realModel returns the pinned fast model: from the cache when it is there, from
+// the network otherwise, and skips when neither is possible. Call it before a
+// test moves the cache directory.
+func realModel(t *testing.T) []byte {
+	t.Helper()
+	data, err := Cached(Fast)
+	if err == nil {
+		return data
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	data, err = Fetch(ctx, nil, Fast)
+	if err != nil {
+		t.Skipf("the pinned model is neither cached nor fetchable: %v", err)
+	}
+	if err := Store(Fast, data); err != nil {
+		t.Logf("the model was not cached: %v", err)
+	}
+	return data
+}
+
+func TestThePinnedBytesAreAcceptedEverywhere(t *testing.T) {
+	data := realModel(t)
+	if err := Verify(Fast, data); err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(data) }))
+	defer srv.Close()
+	got, err := fetchFrom(context.Background(), srv.Client(), srv.URL, Fast)
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("fetchFrom: %d bytes, %v", len(got), err)
+	}
+	if _, err := Load(data); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	// The empty quality is the fast one, for the store and for the read.
+	if err := Store("", data); err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	got, err = Cached("")
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("cached: %d bytes, %v", len(got), err)
+	}
+}
+
+func TestCachedReportsAnOpenThatFailsForAnotherReason(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	dir, err := Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A file where a directory of the path should be: ENOTDIR, which is not
+	// "does not exist".
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(filepath.Dir(parent), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(parent, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Cached(Fast); err == nil || errors.Is(err, ErrAbsent) {
+		t.Errorf("an open that failed: %v", err)
 	}
 }
 

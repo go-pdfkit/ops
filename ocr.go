@@ -230,12 +230,14 @@ func (d *Doc) OCR(ctx context.Context, rec *lstm.Recognizer, opt OCROptions) (*O
 	return res, nil
 }
 
-// The three steps of a run that read the document back: seams, so a test can make
-// each of them fail, which a document this package wrote almost never does.
+// The steps of a run that read the document back, and the recogniser: seams, so a
+// test can make each of them fail or answer what it likes, which a document this
+// package wrote almost never does.
 var (
-	ocrOpen    = reader.Open
-	ocrExtract = extract.Text
-	ocrRender  = render.Page
+	ocrOpen      = reader.Open
+	ocrExtract   = extract.Text
+	ocrRender    = render.Page
+	ocrRecognize = ocr.Recognize
 )
 
 // ocrSkip says why a page is not to be read, or "" if it is.
@@ -296,7 +298,7 @@ func (d *Doc) ocrPage(ctx context.Context, src *reader.Document, rec *lstm.Recog
 	if timeout > 0 {
 		rctx, cancel = context.WithTimeout(ctx, timeout)
 	}
-	page, rerr := ocr.Recognize(rctx, rec, gray, ocr.Options{PSM: opt.PSM})
+	page, rerr := ocrRecognize(rctx, rec, gray, ocr.Options{PSM: opt.PSM})
 	cancel()
 	if rerr != nil {
 		if ctx.Err() == nil {

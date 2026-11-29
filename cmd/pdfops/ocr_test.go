@@ -233,6 +233,27 @@ func TestOCRFetchModelFetchesOnceAndKeepsOnlyThePinnedBytes(t *testing.T) {
 	}
 }
 
+func TestOCRDefaultFetchGoesThroughTheVerifiedFetch(t *testing.T) {
+	ctx, cancel := stdcontext.WithCancel(stdcontext.Background())
+	cancel()
+	if _, err := fetchModel(ctx, ocrmodel.Fast); err == nil {
+		t.Error("a cancelled context fetched a model")
+	}
+}
+
+func TestReportOCRSaysEachWarning(t *testing.T) {
+	var out bytes.Buffer
+	reportOCR(&context{out: &out}, &ops.OCRResult{
+		Pages:    []ops.OCRPage{{Page: 1, Words: 3, DPI: 300}, {Page: 2}, {Page: 3, Skipped: "it has text"}},
+		Warnings: []ops.OCRWarning{{Page: 2, Kind: ops.OCRPageError, Message: "boom"}},
+	})
+	for _, want := range []string{"page 1: 3 word(s) at 300 dpi", "page 2: no words found", "page 3: skipped, it has text", "warning: page 2: page-error: boom", "1 page(s) read, 3 word(s), 1 warning(s)"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("%q lacks %q", out.String(), want)
+		}
+	}
+}
+
 func TestOCRBadPagesAndDPIAreRefusedBeforeAnyWork(t *testing.T) {
 	model := modelFile(t)
 	in := scanFixture(t)

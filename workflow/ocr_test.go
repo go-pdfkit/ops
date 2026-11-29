@@ -116,6 +116,29 @@ func TestOCRNodeRefuses(t *testing.T) {
 	}
 }
 
+func TestOCRNodeReportsAPageWarningAsAnIssue(t *testing.T) {
+	rec := recognizer(t)
+	// A page too big for the pixel limit at the resolution asked is read at a lower
+	// one, and the run says so.
+	d := ops.New()
+	d.Blank(1200, 1200)
+	big, err := d.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := run(t, line(N("mid", "OCRNode", "resolution", "4")), in(File{"big.pdf", big}), Options{Recognizer: rec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, i := range res.Issues {
+		found = found || (i.Level == Warning && strings.Contains(i.Message, ops.OCRDPIReduced))
+	}
+	if !found {
+		t.Errorf("%+v", res.Issues)
+	}
+}
+
 func TestOCRNodeWhitelistIsReportedNotHonoured(t *testing.T) {
 	issues := Check(line(N("mid", "OCRNode", "whitelist", "0123456789")))
 	found := false

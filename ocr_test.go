@@ -519,6 +519,79 @@ func TestOCRSaysWhichStepFailed(t *testing.T) {
 	}
 }
 
+func TestOCRReadsAPageOnceHoweverOftenItIsAsked(t *testing.T) {
+	res, err := scanned(t, 1).OCR(context.Background(), testRecognizer(t), OCROptions{Pages: "1,1"})
+	if err != nil || len(res.Pages) != 1 {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+func TestOCRSaysAPageThatCannotTakeTheWordsItRead(t *testing.T) {
+	rec := testRecognizer(t)
+	d := openDoc(t, scanPDF(t, scanLines, 0, 0))
+	// The page already carries as many invisible words as one page may.
+	ok := Word{Text: "ok", Box: [4]float64{0, 0, 5, 5}}
+	full := make([]Word, MaxInvisibleWords)
+	for i := range full {
+		full[i] = ok
+	}
+	if err := d.AddInvisibleText(1, full); err != nil {
+		t.Fatal(err)
+	}
+	res, err := d.OCR(context.Background(), rec, OCROptions{Force: true})
+	if err == nil || len(res.Warnings) != 1 || res.Warnings[0].Kind != OCRDrawError {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+func TestOCRKeepsWhatItCanOfAPageWhoseWordsAreNotAllUsable(t *testing.T) {
+	rec := testRecognizer(t)
+	d := openDoc(t, scanPDF(t, scanLines, 0, 0))
+	defer func(o func(context.Context, *lstm.Recognizer, image.Image, ocr.Options) (*ocr.Page, error)) {
+		ocrRecognize = o
+	}(ocrRecognize)
+	boom := errors.New("boom")
+	ocrRecognize = func(context.Context, *lstm.Recognizer, image.Image, ocr.Options) (*ocr.Page, error) {
+		return nil, boom
+	}
+	res, err := d.OCR(context.Background(), rec, OCROptions{})
+	if err == nil || len(res.Warnings) != 1 || res.Warnings[0].Kind != OCRRecognizeError {
+		t.Fatalf("a recogniser that fails: %v %+v", err, res)
+	}
+	ocrRecognize = func(context.Context, *lstm.Recognizer, image.Image, ocr.Options) (*ocr.Page, error) {
+		return &ocr.Page{Words: []ocr.Word{
+			{Text: "good", Box: image.Rect(100, 100, 300, 160)},
+			{Text: "", Box: image.Rect(100, 100, 300, 160)},
+		}}, nil
+	}
+	res, err = openDoc(t, scanPDF(t, scanLines, 0, 0)).OCR(context.Background(), rec, OCROptions{})
+	if err != nil || res.Pages[0].Words != 1 || res.Pages[0].Dropped != 1 || len(res.Warnings) != 1 || res.Warnings[0].Kind != OCRDrawError {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+func TestPageTextBreaksLinesAndBlocks(t *testing.T) {
+	p := &ocr.Page{Words: []ocr.Word{
+		{Text: "a", Block: 0, Line: 0}, {Text: "b", Block: 0, Line: 0},
+		{Text: "c", Block: 0, Line: 1},
+		{Text: "d", Block: 1, Line: 0},
+	}}
+	if got, want := pageText(p), "a b\nc\n\nd"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+func TestMapOCRWordsStopsAtTheCapOfWordsAPageMayCarry(t *testing.T) {
+	in := make([]ocr.Word, MaxInvisibleWords+3)
+	for i := range in {
+		in[i] = ocr.Word{Text: "ok", Box: image.Rect(10, 10, 50, 30)}
+	}
+	out, dropped := mapOCRWords(in, 0, 100, 100, [4]float64{0, 0, 100, 100}, 0)
+	if len(out) != MaxInvisibleWords || dropped != 3 {
+		t.Errorf("%d kept, %d dropped", len(out), dropped)
+	}
+}
+
 func TestBinarizeIsBentoPDFs(t *testing.T) {
 	p := []byte{0, 128, 129, 255}
 	binarize(p)
