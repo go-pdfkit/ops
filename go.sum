@@ -19,8 +19,8 @@ github.com/go-authn/pkcs12 v0.1.1 h1:d4zGovr206NjWMmomeHP4ly51kMFissmdKNJrkugOVc
 github.com/go-authn/pkcs12 v0.1.1/go.mod h1:nCD+kiUm4wKFs4LWv6YHad3lZbe6AB5/BNH7d+Sd/ww=
 github.com/go-browserhttp/browserhttp v0.2.0 h1:3RcjOQVHgqhSOmI5cfsURpexw/vetoDUoLXKzgTCSac=
 github.com/go-browserhttp/browserhttp v0.2.0/go.mod h1:VJiwBxLetXdc8eDadOcNbiO0EelNQPny0cLZhg1hTKU=
-github.com/go-gfx/gfx v0.42.1-0.20261129092831-cf3a4dd054a1 h1:zKSS7X8VaXtLv4e9z31lEf+eWG0CPC4B9Z68TcBCmns=
-github.com/go-gfx/gfx v0.42.1-0.20261129092831-cf3a4dd054a1/go.mod h1:nSDWko+TjrKBWz0uu4rPWLjKcv2q2kgHOEMao6fzPKU=
+github.com/go-gfx/gfx v0.42.1-0.20261129110435-b28ae2a7b683 h1:v5UHeYWOTd3zZ6bbQ8EULhmTdawo47DAuottR61VLUw=
+github.com/go-gfx/gfx v0.42.1-0.20261129110435-b28ae2a7b683/go.mod h1:nSDWko+TjrKBWz0uu4rPWLjKcv2q2kgHOEMao6fzPKU=
 github.com/go-gfx/oksvg v0.2.0 h1:kuqrSh6aLHy5zM2d2crQf8vP9gnSSmkhsmxOlROnYXo=
 github.com/go-gfx/oksvg v0.2.0/go.mod h1:ap7jj7yma4qOcwiAFzPMC9/eODo7Q2nt71DkEZlHA0k=
 github.com/go-images/gif v0.2.0 h1:8Xl4Nan+PvyqH4wPre7wJUH61T2eJKOKonFKOdMdpkU=
@@ -45,8 +45,8 @@ github.com/go-opentype/opentype v0.22.0 h1:AWxuNf8g6F5lFZ6wrp0Z097yrNANbE0F4b+et
 github.com/go-opentype/opentype v0.22.0/go.mod h1:xzFnB0oUWXuU1AxQl0CgtQpV8iWY7f5/RRGc9diiBZs=
 github.com/go-pdfkit/document v0.2.0 h1:4cdQLl4bcF0CxEw5eeZtkSGVimwgkR8jTMg5TKUEy6s=
 github.com/go-pdfkit/document v0.2.0/go.mod h1:Lgxm8Na/Nn2EI8Gmh+lpHhcPLwddOTG32GyL4GLki/c=
-github.com/go-pdfkit/extract v0.11.1-0.20261129065247-e7931a9b5ff9 h1:77Jc2q1HDQ7yys6k/1qpFr5GJ03p9HBKjXtqK+uAJbc=
-github.com/go-pdfkit/extract v0.11.1-0.20261129065247-e7931a9b5ff9/go.mod h1:c3+17iHfYj1jRw2p7m2B1mWHkeQlijufWf8wAexqK5s=
+github.com/go-pdfkit/extract v0.11.1-0.20261129110439-b4bb9e51498b h1:SDyybvQhhFeq0aEn4hq5FNjETuKmSmVrWTlxAPTiV0Y=
+github.com/go-pdfkit/extract v0.11.1-0.20261129110439-b4bb9e51498b/go.mod h1:Uft/NQEyfgNScNWvt0prYW2eQBIAfJ6u93J+c4p+g8o=
 github.com/go-pdfkit/forms v0.6.0 h1:FJ5oHoIMMdbtVYWsyEEbZ8WFoJtSCdlYrjHE9hTSqxY=
 github.com/go-pdfkit/forms v0.6.0/go.mod h1:WZD05vH5x34pL7kOp4lVf1yOFsW7wpffj/ZqnHfsVUs=
 github.com/go-pdfkit/html2pdf v0.4.1 h1:zZ1sEoG6c3iJoEX4itG2Lul5z0BtyZ51lutzR4MC96M=
@@ -55,10 +55,10 @@ github.com/go-pdfkit/pdffont v0.4.0 h1:3CV2HnmUGHiIYuZ5dJWRLKvi7hMHGWS1RjgNYkEZ0
 github.com/go-pdfkit/pdffont v0.4.0/go.mod h1:l7es3IPbKewQF+sSgPh/bQL18jSewoI0cMjttk7uPlc=
 github.com/go-pdfkit/pdfkit v0.20.0 h1:AvIGB6abZEqeUlzXXweplAfdtSdmHjpo7GsgEMUm6wg=
 github.com/go-pdfkit/pdfkit v0.20.0/go.mod h1:qiVyvQ/GJ2l4qb2OpWfnA7nwaZe5WedcdJCzQRkCYlA=
-github.com/go-pdfkit/reader v0.20.1-0.20261129085507-2fe1f734eac7 h1:oiDklWRyP3r1nxHtkPMzqII434tngCGzrG1RivKZC6Q=
-github.com/go-pdfkit/reader v0.20.1-0.20261129085507-2fe1f734eac7/go.mod h1:aNiWBqKC1okVwZejagS3vgE18gc3hTw2c5VCi1LN/Sw=
-github.com/go-pdfkit/render v0.71.1-0.20261129100246-26acfcaad5e5 h1:FLDjA1coO4r2VS0+Y6r6/h2D0ca+vUb6UUuXdAXjzpk=
-github.com/go-pdfkit/render v0.71.1-0.20261129100246-26acfcaad5e5/go.mod h1:HpnGHGIvaq7mBCVM0uvQLB6toBbAV8ldUXUiCCUWtvo=
+github.com/go-pdfkit/reader v0.20.1-0.20261129111440-6224873b3676 h1:oAtDFPxYoP8FxR0Mi9tvjcNe8XbUZkLiEdigD2mo1OQ=
+github.com/go-pdfkit/reader v0.20.1-0.20261129111440-6224873b3676/go.mod h1:aNiWBqKC1okVwZejagS3vgE18gc3hTw2c5VCi1LN/Sw=
+github.com/go-pdfkit/render v0.71.1-0.20261129130019-e6a48f8f8462 h1:evGhnYEdYwGVa6zmeaLkhXwOs0CG5ti1KyYeP7YVr78=
+github.com/go-pdfkit/render v0.71.1-0.20261129130019-e6a48f8f8462/go.mod h1:5mYJc9cgXqDBljFpNnTYwNI0wmSm/QXL7ATySCklkjU=
 github.com/go-pdfkit/xfa v0.22.0 h1:IbdMcNYN40kataz/n+3pkz2METftMh+re/MkcY2eCbw=
 github.com/go-pdfkit/xfa v0.22.0/go.mod h1:nZzuk+EIVeUzKfwZkWhE2/fAWr4IW/bouLf5xMED+Bg=
 github.com/go-richdoc/html v0.3.0 h1:FQ5PLPxm0BCqIk1TN1cMWe8OuZ3zERlAQuy5nrrng4E=
