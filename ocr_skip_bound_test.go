@@ -86,3 +86,32 @@ func TestOCRDrawingGetsWhatReadingTheTextLeft(t *testing.T) {
 		t.Errorf("the renderer was given %v of a %v page after 150 ms spent reading its text", *asked, timeout)
 	}
 }
+
+// A reading that finishes just after the page's time is over leaves nothing to
+// draw with, and the page is refused as a timeout rather than drawn without a
+// limit: a zero budget would mean "no limit" to the renderer.
+func TestOCRPageWhoseTimeWentOnReadingIsNotDrawn(t *testing.T) {
+	rec := stubRecognize(t)
+	d := openDoc(t, slowPage(t))
+	swapExtract(t, func(context.Context, *reader.Document, int) (string, error) {
+		time.Sleep(60 * time.Millisecond)
+		return "", nil
+	})
+	asked := spyRender(t)
+	res, err := d.OCR(context.Background(), rec, OCROptions{Timeout: 20 * time.Millisecond})
+	if err == nil {
+		t.Error("a page whose time went on reading came back without an error")
+	}
+	if *asked != 0 {
+		t.Errorf("the renderer was asked to draw with %v after the page's time was over", *asked)
+	}
+	found := false
+	for _, w := range res.Warnings {
+		if w.Kind == OCRRecognizeTimeout {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no %s warning: %+v", OCRRecognizeTimeout, res.Warnings)
+	}
+}
