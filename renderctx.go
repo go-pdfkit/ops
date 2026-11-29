@@ -24,6 +24,10 @@ import (
 // goroutine nobody waits for.
 func drawContext(ctx context.Context, draw func(*reader.Document, int, render.Options) (*raster.Image, error),
 	d *reader.Document, page int, opt render.Options) (*raster.Image, error) {
+	// A context that has ended already starts nothing.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	type drawn struct {
 		img *raster.Image
 		err error
@@ -40,6 +44,11 @@ func drawContext(ctx context.Context, draw func(*reader.Document, int, render.Op
 	}()
 	select {
 	case r := <-done:
+		// A drawing that ended because the context did (its time limit is the
+		// context's) reports the context's error, whichever case select took.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return r.img, r.err
 	case <-ctx.Done():
 		return nil, ctx.Err()

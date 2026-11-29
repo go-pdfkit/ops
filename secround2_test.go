@@ -163,6 +163,22 @@ func TestDeskewCapsAPageAtTheContextDeadline(t *testing.T) {
 	}
 }
 
+// A drawing that ends because the context ended (the renderer's limit is the
+// context's) is the context's error, not a page that could not be measured.
+func TestDeskewDrawingEndedByTheContextIsTheContextsError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	old := ocrRender
+	t.Cleanup(func() { ocrRender = old })
+	ocrRender = func(*reader.Document, int, render.Options) (*raster.Image, error) {
+		cancel()
+		return nil, render.ErrTimedOut
+	}
+	_, err := SkewAnglesContext(ctx, mustBytes(t, scanned(t, 2)), DeskewOptions{})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
 // An expired deadline is the context's error, not a page that "could not be
 // measured".
 func TestDeskewExpiredDeadlineIsTheContextsError(t *testing.T) {

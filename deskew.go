@@ -147,9 +147,6 @@ func SkewAnglesContext(ctx context.Context, pdf []byte, opt DeskewOptions) ([]Pa
 	sopt := imageops.SkewOptions{MaxPixels: opt.MaxPixels}
 	out := make([]PageSkew, 0, d.PageCount())
 	for i := 1; i <= d.PageCount(); i++ {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
 		page := ropt
 		if dl, ok := ctx.Deadline(); ok {
 			if left := time.Until(dl); page.MaxDuration == 0 || left < page.MaxDuration {
@@ -158,10 +155,11 @@ func SkewAnglesContext(ctx context.Context, pdf []byte, opt DeskewOptions) ([]Pa
 			}
 		}
 		img, err := drawContext(ctx, ocrRender, d, i, page)
-		if cerr := ctx.Err(); cerr != nil {
-			return nil, cerr
-		}
 		if err != nil {
+			// A context that ended is drawContext's error, returned as is.
+			if ctx.Err() != nil {
+				return nil, err
+			}
 			out = append(out, PageSkew{Page: i, Err: fmt.Errorf("drawing page %d at %g DPI: %w", i, opt.dpi(), err)})
 			continue
 		}
