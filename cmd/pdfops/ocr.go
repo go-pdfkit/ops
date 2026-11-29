@@ -95,9 +95,23 @@ func runOCR(c *context, args []string) error {
 // -timeout bounds a page, and a document has as many pages as its file says.
 const defaultOCRTotalTimeout = 30 * time.Minute
 
+// notifyContext is signal.NotifyContext; a test replaces it.
+var notifyContext = signal.NotifyContext
+
 // interruptContext is cancelled by SIGINT and SIGTERM; a test replaces it.
+//
+// It catches the FIRST signal only. signal.NotifyContext keeps swallowing
+// signals until its stop function is called, so a run that does not end
+// promptly on the first Ctrl-C could not be ended by a second; the stop is
+// called as soon as the context is cancelled, which gives the signals back to
+// the default handler, and the second one kills the process.
 var interruptContext = func() (stdcontext.Context, stdcontext.CancelFunc) {
-	return signal.NotifyContext(stdcontext.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := notifyContext(stdcontext.Background(), os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+	return ctx, stop
 }
 
 // fetchModel is the one network call of this verb; a test replaces it.

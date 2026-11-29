@@ -6,6 +6,7 @@
 package ops
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"time"
@@ -121,6 +122,17 @@ type PageSkew struct {
 // deskew a stack of scans because one page was blank. The reason lands in
 // [PageSkew.Err], so a caller can say what happened per page.
 func SkewAngles(pdf []byte, opt DeskewOptions) ([]PageSkew, error) {
+	return SkewAnglesContext(context.Background(), pdf, opt)
+}
+
+// SkewAnglesContext is [SkewAngles] bounded by ctx as well as by opt.Timeout:
+// a page's drawing never gets more time than the context has left, and when
+// the context ends the call returns its error at once (see drawContext on what
+// happens to a drawing still running). A nil ctx is [context.Background].
+func SkewAnglesContext(ctx context.Context, pdf []byte, opt DeskewOptions) ([]PageSkew, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	d, err := reader.Open(pdf)
 	if err != nil {
 		return nil, err
@@ -135,7 +147,20 @@ func SkewAngles(pdf []byte, opt DeskewOptions) ([]PageSkew, error) {
 	sopt := imageops.SkewOptions{MaxPixels: opt.MaxPixels}
 	out := make([]PageSkew, 0, d.PageCount())
 	for i := 1; i <= d.PageCount(); i++ {
-		img, err := render.Page(d, i, ropt)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		page := ropt
+		if dl, ok := ctx.Deadline(); ok {
+			if left := time.Until(dl); page.MaxDuration == 0 || left < page.MaxDuration {
+				// At least a nanosecond: zero would mean no limit.
+				page.MaxDuration = max(left, time.Nanosecond)
+			}
+		}
+		img, err := drawContext(ctx, ocrRender, d, i, page)
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, cerr
+		}
 		if err != nil {
 			out = append(out, PageSkew{Page: i, Err: fmt.Errorf("drawing page %d at %g DPI: %w", i, opt.dpi(), err)})
 			continue
@@ -179,11 +204,18 @@ func SkewAngles(pdf []byte, opt DeskewOptions) ([]PageSkew, error) {
 // paper is the same paper — and on a scan it costs nothing, because the text
 // block sits well inside the margins. It is the same thing BentoPDF's does.
 func (d *Doc) Deskew(opt DeskewOptions) ([]PageSkew, error) {
+	return d.DeskewContext(context.Background(), opt)
+}
+
+// DeskewContext is [Doc.Deskew] bounded by ctx, as [SkewAnglesContext] is
+// SkewAngles's: when ctx ends it returns ctx's error and the document is left as
+// it was.
+func (d *Doc) DeskewContext(ctx context.Context, opt DeskewOptions) ([]PageSkew, error) {
 	pdf, err := d.Bytes()
 	if err != nil {
 		return nil, err
 	}
-	found, err := SkewAngles(pdf, opt)
+	found, err := SkewAnglesContext(ctx, pdf, opt)
 	if err != nil {
 		return nil, err
 	}

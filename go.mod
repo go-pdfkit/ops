@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/go-authn/cms v0.2.2
 	github.com/go-authn/pkcs12 v0.1.1
-	github.com/go-gfx/gfx v0.41.2
+	github.com/go-gfx/gfx v0.42.1-0.20261129061809-da9b285ae19a
 	github.com/go-images/images v0.5.0
 	github.com/go-images/jpeg v0.3.0
 	github.com/go-images/ocr v0.2.0
@@ -14,11 +14,11 @@ require (
 	github.com/go-opentype/fonts v0.14.0
 	github.com/go-opentype/opentype v0.22.0
 	github.com/go-pdfkit/document v0.2.0
-	github.com/go-pdfkit/extract v0.11.1-0.20261129051226-1fb62e2810e9
+	github.com/go-pdfkit/extract v0.11.1-0.20261129065247-e7931a9b5ff9
 	github.com/go-pdfkit/forms v0.6.0
 	github.com/go-pdfkit/pdffont v0.4.0
 	github.com/go-pdfkit/reader v0.20.0
-	github.com/go-pdfkit/render v0.71.1-0.20261129052211-e7aeaf80f2a2
+	github.com/go-pdfkit/render v0.71.1-0.20261129064537-158048cdf59f
 	github.com/go-pdfkit/xfa v0.22.0
 	github.com/go-richdoc/markdown v0.13.0
 	github.com/go-richdoc/richdoc v0.10.0
@@ -41,7 +41,7 @@ require (
 	github.com/go-pdfkit/html2pdf v0.4.1 // indirect
 	github.com/go-pdfkit/pdfkit v0.20.0 // indirect
 	github.com/go-richdoc/html v0.3.0 // indirect
-	github.com/go-simd/floats v0.34.0 // indirect
+	github.com/go-simd/floats v0.42.0 // indirect
 	github.com/go-simd/highway v0.0.14 // indirect
 	github.com/go-simd/int8dot v0.1.0 // indirect
 	github.com/go-sourcemap/sourcemap v2.1.4+incompatible // indirect

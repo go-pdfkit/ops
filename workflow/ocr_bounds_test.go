@@ -34,6 +34,14 @@ func TestRunTimeoutIsADeadline(t *testing.T) {
 	}
 }
 
+// A DeskewNode draws every page, so it is inside the run's deadline too.
+func TestDeskewNodeHonoursTheRunTimeout(t *testing.T) {
+	_, err := run(t, line(N("mid", "DeskewNode")), one(t, 3), Options{Timeout: time.Nanosecond})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a deskew past the run's deadline: %v", err)
+	}
+}
+
 func TestRunRefusesANegativeOCRBound(t *testing.T) {
 	for name, opt := range map[string]Options{
 		"OCRMaxPixels": {OCRMaxPixels: -1},
