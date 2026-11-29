@@ -35,10 +35,12 @@ func TestRunTimeoutIsADeadline(t *testing.T) {
 }
 
 func TestRunRefusesANegativeOCRBound(t *testing.T) {
-	if _, err := run(t, ocrLine(), one(t, 1), Options{Recognizer: &lstm.Recognizer{}, OCRMaxPixels: -1}); err == nil {
-		t.Error("a negative OCRMaxPixels was accepted")
-	}
-	if _, err := run(t, ocrLine(), one(t, 1), Options{Timeout: -1}); err == nil {
-		t.Error("a negative Timeout was accepted")
+	for name, opt := range map[string]Options{
+		"OCRMaxPixels": {OCRMaxPixels: -1},
+		"Timeout":      {Timeout: -1},
+	} {
+		if _, err := run(t, ocrLine(), one(t, 1), opt); err == nil || !strings.Contains(err.Error(), "cannot be negative") {
+			t.Errorf("a negative %s: %v", name, err)
+		}
 	}
 }
