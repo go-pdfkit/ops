@@ -133,9 +133,7 @@ func fetchFrom(ctx context.Context, client *http.Client, url string, q Quality) 
 // model package lstm can run, not only the pinned two: a caller that was handed
 // a file by its user has already chosen to trust it.
 func Load(data []byte) (*lstm.Recognizer, error) {
-	if len(data) > traineddata.MaxFileSize {
-		return nil, fmt.Errorf("ocrmodel: a model of %d bytes is too large", len(data))
-	}
+	// traineddata.Parse bounds the size itself (traineddata.MaxFileSize).
 	m, err := traineddata.Parse(data)
 	if err != nil {
 		return nil, err
@@ -191,27 +189,31 @@ func Store(q Quality, data []byte) error {
 	if q == "" {
 		q = Fast
 	}
-	if err := Verify(q, data); err != nil {
-		return err
-	}
 	dir, err := Dir()
 	if err != nil {
 		return err
 	}
+	if err := Verify(q, data); err != nil {
+		return err
+	}
+	return store(dir, q, data)
+}
+
+// store writes data into dir under the cache name of q: a file of its own name
+// first, then a rename, so a reader never sees half a model.
+func store(dir string, q Quality, data []byte) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "dl-*")
-	if err != nil {
+	final := filepath.Join(dir, cacheName(q))
+	tmp := fmt.Sprintf("%s.%d.part", final, os.Getpid())
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		os.Remove(tmp)
 		return err
 	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
+	if err := os.Rename(tmp, final); err != nil {
+		os.Remove(tmp)
 		return err
 	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), filepath.Join(dir, cacheName(q)))
+	return nil
 }

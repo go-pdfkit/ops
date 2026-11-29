@@ -12,8 +12,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/go-images/ocr/traineddata"
 )
 
 func TestSourceNamesTwoQualitiesAndNothingElse(t *testing.T) {
@@ -26,8 +29,9 @@ func TestSourceNamesTwoQualitiesAndNothingElse(t *testing.T) {
 	if _, _, err := Source("huge"); err == nil {
 		t.Error("an unknown quality was accepted")
 	}
-	if err := Verify("huge", nil); err == nil {
-		t.Error("verify accepted an unknown quality")
+	// The refusal names the quality; it is not a digest mismatch.
+	if err := Verify("huge", nil); err == nil || errors.Is(err, ErrDigest) || !strings.Contains(err.Error(), "huge") {
+		t.Errorf("verify of an unknown quality: %v", err)
 	}
 	if len(FastSHA256) != 64 || len(BestSHA256) != 64 {
 		t.Error("a digest is not 64 hex digits")
@@ -66,8 +70,8 @@ func TestFetchFromRefuses(t *testing.T) {
 	if _, err := fetchFrom(context.Background(), nil, "http://bad host/", Fast); err == nil {
 		t.Error("a bad URL was not an error")
 	}
-	if _, err := Fetch(context.Background(), nil, "huge"); err == nil {
-		t.Error("Fetch accepted an unknown quality")
+	if _, err := Fetch(context.Background(), nil, "huge"); err == nil || !strings.Contains(err.Error(), "huge") {
+		t.Errorf("Fetch of an unknown quality: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -76,9 +80,101 @@ func TestFetchFromRefuses(t *testing.T) {
 	}
 }
 
+func TestFetchFromSaysATruncatedBodyIsNotAWrongDigest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100000")
+		w.Write([]byte("short"))
+	}))
+	defer srv.Close()
+	_, err := fetchFrom(context.Background(), srv.Client(), srv.URL, Fast)
+	if err == nil || errors.Is(err, ErrDigest) {
+		t.Errorf("a body cut short: %v", err)
+	}
+}
+
 func TestLoadRefusesWhatIsNotAModel(t *testing.T) {
-	if _, err := Load([]byte("nope")); err == nil {
-		t.Error("garbage loaded")
+	_, err := Load([]byte("nope"))
+	_, want := traineddata.Parse([]byte("nope"))
+	if err == nil || want == nil || err.Error() != want.Error() {
+		t.Errorf("Load says %v, Parse says %v", err, want)
+	}
+}
+
+func TestNoCacheDirectoryIsAnErrorNotACurrentDirectoryCache(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("HOME", "")
+	if _, err := Dir(); err == nil {
+		t.Fatal("a cache directory was made up")
+	}
+	if _, err := Cached(Fast); err == nil || errors.Is(err, ErrAbsent) {
+		t.Errorf("Cached: %v", err)
+	}
+	t.Chdir(t.TempDir())
+	if err := Store(Fast, nil); err == nil || errors.Is(err, ErrDigest) {
+		t.Errorf("Store without a directory: %v", err)
+	}
+}
+
+func TestCachedReportsAFileItCannotRead(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	dir, err := Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A directory where the file should be: it opens, and cannot be read.
+	if err := os.MkdirAll(filepath.Join(dir, cacheName(Fast)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Cached(Fast); err == nil || errors.Is(err, ErrAbsent) {
+		t.Errorf("an unreadable cache entry: %v", err)
+	}
+}
+
+func TestStoreWritesWholeFilesAndSaysWhyItCannot(t *testing.T) {
+	base := t.TempDir()
+	// Success: the bytes land under the cache name and no part file stays.
+	if err := store(filepath.Join(base, "a", "b"), Fast, []byte("data")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(base, "a", "b", cacheName(Fast)))
+	if err != nil || string(got) != "data" {
+		t.Fatalf("%q %v", got, err)
+	}
+	left, _ := filepath.Glob(filepath.Join(base, "a", "b", "*.part"))
+	if len(left) != 0 {
+		t.Errorf("part files left: %v", left)
+	}
+	// The directory cannot be made: a file is in the way.
+	file := filepath.Join(base, "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := store(filepath.Join(file, "sub"), Fast, []byte("x")); err == nil {
+		t.Error("a directory under a file was made")
+	}
+	// The file cannot be written: the directory is read-only.
+	ro := filepath.Join(base, "ro")
+	if err := os.MkdirAll(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(ro, 0o700)
+	if os.Geteuid() != 0 {
+		if err := store(ro, Fast, []byte("x")); err == nil {
+			t.Error("a read-only directory took a file")
+		}
+	}
+	// The rename cannot be done: a non-empty directory holds the final name.
+	full := filepath.Join(base, "full")
+	if err := os.MkdirAll(filepath.Join(full, cacheName(Fast), "inside"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := store(full, Fast, []byte("x")); err == nil {
+		t.Error("a directory was replaced by a file")
+	}
+	left, _ = filepath.Glob(filepath.Join(full, "*.part"))
+	if len(left) != 0 {
+		t.Errorf("a failed store left %v", left)
 	}
 }
 
