@@ -702,7 +702,9 @@ pdfops ocr -model ./eng.traineddata scan.pdf searchable.pdf
   file of at most 32 MiB: a FIFO or a device is refused. The workflow `OCRNode`
   takes the same bounds from `workflow.Options` (`OCRMaxPixels`, `Timeout`).
 * A page that already has text is **skipped** unless `-force` is given: BentoPDF
-  reads it anyway and doubles its text.
+  reads it anyway and doubles its text. Reading that text is inside the page's
+  time (`-timeout`) and the context's deadline, like drawing and recognising: a
+  page whose text cannot be read in time is a `recognize-timeout`, not a skip.
 * One page failing is a warning, not the end: `recognize-timeout`,
   `recognize-error`, `draw-error` and `page-error` are BentoPDF's four kinds,
   plus `dpi-reduced` when a page would have been over `-max-pixels` (16 million,

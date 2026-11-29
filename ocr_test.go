@@ -500,13 +500,13 @@ func TestOCRSaysWhichStepFailed(t *testing.T) {
 
 	// Text that cannot be read is not a page without text: it is left alone, and
 	// the page says why.
-	defer func(o func(*reader.Document, int) (string, error)) { ocrExtract = o }(ocrExtract)
-	ocrExtract = func(*reader.Document, int) (string, error) { return "", boom }
+	defer func(o func(context.Context, *reader.Document, int) (string, error)) { ocrExtract = o }(ocrExtract)
+	ocrExtract = func(context.Context, *reader.Document, int) (string, error) { return "", boom }
 	res, err := openDoc(t, pdf).OCR(context.Background(), rec, OCROptions{})
 	if err != nil || !strings.Contains(res.Pages[0].Skipped, "boom") {
 		t.Errorf("unreadable text: %v %+v", err, res)
 	}
-	ocrExtract = extract.Text
+	ocrExtract = extract.TextContext
 
 	// A page that cannot be drawn is a page error, and with no other page it is
 	// the run's.

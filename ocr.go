@@ -202,12 +202,36 @@ func (d *Doc) OCR(ctx context.Context, rec *lstm.Recognizer, opt OCROptions) (*O
 			return res, err
 		}
 		pg := OCRPage{Page: pn}
-		if reason := ocrSkip(src, d, pn, opt.Force); reason != "" {
+		// ⛔ The page's time covers reading its text too: a page whose content
+		// is made to be slow to read is as hostile as one made slow to draw.
+		pageStart := time.Now()
+		skipCtx, skipCancel := ctx, context.CancelFunc(func() {})
+		if timeout > 0 {
+			skipCtx, skipCancel = context.WithTimeout(ctx, timeout)
+		}
+		reason, timedOut := ocrSkip(skipCtx, src, d, pn, opt.Force)
+		skipCancel()
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		if timedOut {
+			warn(pn, OCRRecognizeTimeout, "reading the page's existing text took longer than the %v it had", timeout.Round(time.Millisecond))
+			failed++
+			res.Pages = append(res.Pages, pg)
+			continue
+		}
+		if reason != "" {
 			pg.Skipped = reason
 			res.Pages = append(res.Pages, pg)
 			continue
 		}
-		words, text, skew, usedDPI, dropped, err := d.ocrPage(ctx, src, rec, pn, dpi, maxPixels, timeout, opt, warn)
+		left := timeout
+		if timeout > 0 {
+			// What reading the text did not use; at least a nanosecond, since
+			// zero would mean no limit.
+			left = max(timeout-time.Since(pageStart), time.Nanosecond)
+		}
+		words, text, skew, usedDPI, dropped, err := d.ocrPage(ctx, src, rec, pn, dpi, maxPixels, left, opt, warn)
 		pg.DPI, pg.Skew, pg.Text, pg.Dropped = usedDPI, skew, text, dropped
 		if err != nil {
 			if ctx.Err() != nil {
@@ -254,28 +278,34 @@ func firstFailure(ws []OCRWarning) string {
 // package wrote almost never does.
 var (
 	ocrOpen      = reader.Open
-	ocrExtract   = extract.Text
+	ocrExtract   = extract.TextContext
 	ocrRender    = render.Page
 	ocrRecognize = ocr.Recognize
 )
 
-// ocrSkip says why a page is not to be read, or "" if it is.
-func ocrSkip(src *reader.Document, d *Doc, pn int, force bool) string {
+// ocrSkip says why a page is not to be read, or "" if it is. Reading the page's
+// text is bounded by ctx, which the caller has already narrowed to the page's
+// time; timedOut says the page's time ran out doing it, which is a page that
+// timed out and not a page that has text.
+func ocrSkip(ctx context.Context, src *reader.Document, d *Doc, pn int, force bool) (reason string, timedOut bool) {
 	if force {
-		return ""
+		return "", false
 	}
-	text, err := ocrExtract(src, pn)
+	text, err := ocrExtract(ctx, src, pn)
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return "", true
+	}
 	if err != nil {
 		// Unreadable text is not a page without text: reading it could double
 		// what is there, so it is left alone and said so.
-		return "its text could not be read: " + err.Error()
+		return "its text could not be read: " + err.Error(), false
 	}
 	for _, r := range text {
 		if !unicode.IsSpace(r) {
-			return "it already has text"
+			return "it already has text", false
 		}
 	}
-	return ""
+	return "", false
 }
 
 // ocrPage draws, reads and maps one page. Its error is the page's, already
