@@ -519,6 +519,14 @@ func TestOCRSaysWhichStepFailed(t *testing.T) {
 	}
 }
 
+func TestOCRBinarizedStillReadsTheWords(t *testing.T) {
+	d := openDoc(t, scanPDF(t, scanLines, 0, 0))
+	res, err := d.OCR(context.Background(), testRecognizer(t), OCROptions{Binarize: true})
+	if err != nil || res.Pages[0].Words == 0 || !strings.Contains(textOf(t, mustBytes(t, d), 1), "quick") {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
 func TestOCRReadsAPageOnceHoweverOftenItIsAsked(t *testing.T) {
 	res, err := scanned(t, 1).OCR(context.Background(), testRecognizer(t), OCROptions{Pages: "1,1"})
 	if err != nil || len(res.Pages) != 1 {
