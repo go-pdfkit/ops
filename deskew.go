@@ -156,9 +156,10 @@ func SkewAnglesContext(ctx context.Context, pdf []byte, opt DeskewOptions) ([]Pa
 		}
 		img, err := drawContext(ctx, ocrRender, d, i, page)
 		if err != nil {
-			// A context that ended is drawContext's error, returned as is.
-			if ctx.Err() != nil {
-				return nil, err
+			// A drawing that ended because the context did (its time limit is the
+			// context's) is the context's error, not a page that failed.
+			if cerr := ctx.Err(); cerr != nil {
+				return nil, cerr
 			}
 			out = append(out, PageSkew{Page: i, Err: fmt.Errorf("drawing page %d at %g DPI: %w", i, opt.dpi(), err)})
 			continue

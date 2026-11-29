@@ -166,16 +166,22 @@ func TestDeskewCapsAPageAtTheContextDeadline(t *testing.T) {
 // A drawing that ends because the context ended (the renderer's limit is the
 // context's) is the context's error, not a page that could not be measured.
 func TestDeskewDrawingEndedByTheContextIsTheContextsError(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
 	old := ocrRender
 	t.Cleanup(func() { ocrRender = old })
-	ocrRender = func(*reader.Document, int, render.Options) (*raster.Image, error) {
-		cancel()
-		return nil, render.ErrTimedOut
-	}
-	_, err := SkewAnglesContext(ctx, mustBytes(t, scanned(t, 2)), DeskewOptions{})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want context.Canceled", err)
+	pdf := mustBytes(t, scanned(t, 2))
+	// Repeated: which of "the drawing returned" and "the context ended" the
+	// select in drawContext sees first is not fixed.
+	for i := 0; i < 64; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		ocrRender = func(*reader.Document, int, render.Options) (*raster.Image, error) {
+			cancel()
+			return nil, render.ErrTimedOut
+		}
+		_, err := SkewAnglesContext(ctx, pdf, DeskewOptions{})
+		// The context's own error, not a page's failure that wraps it.
+		if err != context.Canceled {
+			t.Fatalf("round %d: err = %v, want context.Canceled alone", i, err)
+		}
 	}
 }
 
