@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/go-images/ocr/lstm"
 	"github.com/go-pdfkit/ops"
 )
 
@@ -33,6 +34,10 @@ type Options struct {
 	// out. Zero means DefaultMaxBytes.
 	MaxInputBytes  int
 	MaxOutputBytes int
+
+	// Recognizer is the OCR model for an OCRNode. A workflow file cannot make a
+	// run fetch one, so a run without it fails at the first OCRNode.
+	Recognizer *lstm.Recognizer
 }
 
 // The default bounds of a run.
@@ -221,7 +226,7 @@ func Run(ctx context.Context, w *Workflow, inputs map[string][]File, opt Options
 			}
 			in[c.TargetInput] = append(in[c.TargetInput], got...)
 		}
-		x := &exec{node: n, in: in, st: st, files: inputs[id], sec: secretsFor(opt.Secrets, id), res: res}
+		x := &exec{node: n, in: in, st: st, files: inputs[id], sec: secretsFor(opt.Secrets, id), res: res, ctx: ctx, rec: opt.Recognizer}
 		st.pending = 0
 		made, err := s.run(x)
 		if err == nil && s.category != Output {

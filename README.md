@@ -679,6 +679,48 @@ or is beyond 10 million points. Apply it last: a page tiled onto another
 afterwards (`nup`, `poster`, `divide`) is drawn from its own content and loses
 the words.
 
+`ocr` reads a scan and writes it back searchable: it draws each page, recognises
+the words with [go-images/ocr](https://github.com/go-images/ocr) (pure Go, a
+Tesseract LSTM model), and draws them over the original page with the call above.
+It is parity with BentoPDF's "OCR PDF" (`src/js/utils/ocr.ts`). Library:
+`Doc.OCR(ctx, recogniser, OCROptions{DPI, Binarize, Pages, Force, Timeout, PSM,
+MaxPixels})`, which returns the words and warnings of each page.
+
+```sh
+pdfops ocr -fetch-model scan.pdf searchable.pdf   # the first time: keep the model
+pdfops ocr -dpi 400 -binarize -pages 1-3 scan.pdf searchable.pdf
+pdfops ocr -model ./eng.traineddata scan.pdf searchable.pdf
+```
+
+* `-dpi` (default 300; BentoPDF's scale 3 is 216), `-binarize` (a pixel above 128
+  becomes white, the rest black, as BentoPDF does), `-pages`, `-timeout` for
+  each page (default five minutes, as BentoPDF), `-force`.
+* A page that already has text is **skipped** unless `-force` is given: BentoPDF
+  reads it anyway and doubles its text.
+* One page failing is a warning, not the end: `recognize-timeout`,
+  `recognize-error`, `draw-error` and `page-error` are BentoPDF's four kinds,
+  plus `dpi-reduced` when a page would have been over `-max-pixels` (16 million,
+  the most a browser tab can hold) and was drawn at a lower DPI instead. The
+  command fails only when no page at all could be read.
+* The words are placed on the page's own user space: `/Rotate`, a `CropBox` that
+  is not at the origin, `UserUnit` and the tilt the recogniser measured and
+  straightened are all undone, so a rotated or skewed scan has its words on its
+  glyphs.
+* **There is no `-whitelist`.** go-images/ocr v0.2.0 has no character whitelist,
+  and filtering the words afterwards is not what Tesseract's whitelist does (it
+  steers the decoder). The flag is refused rather than accepted and ignored.
+* **`-lang` is `eng` only**; any other language is refused by name. For another,
+  pass its `.traineddata` with `-model`.
+
+⛔ **The model is not part of the program and is never fetched unasked.** A scan is
+somebody's private paper; a program that reached for the network while reading it
+would tell a stranger that somebody is reading a scan. `-model` names a file;
+`-fetch-model` is the one way the program opens a connection, to one pinned
+address (`tessdata_fast` 4.1.0, 3.9 MB, or `tessdata_best` with `-quality best`,
+15.4 MB), and the bytes are kept in the user's cache directory only if their
+SHA-256 is the pinned one. Without either, `ocr` stops and says what to do.
+Package `ocrmodel` is that logic for other programs.
+
 `outlinetext` writes the text as vector paths, so no font is left in the page
 (the "font to outline" step a printer asks for). Library: `Doc.OutlineText`.
 
@@ -1234,12 +1276,18 @@ One PDF comes out as a PDF, several as a ZIP, as BentoPDF's Download does.
   processing step, input sockets that take one connection, fan-out. A node type
   the file uses but this build does not know is **reported by name**, never
   dropped: BentoPDF skips it silently on load.
-- **What runs.** 29 of BentoPDF's 74 node types, in topological order, one verb
-  each (`pdfops workflow nodes` prints the table). The other 45 (the converters
-  from Word, images, e-mail and the like, OCR, digital signature, PDF to image
+- **What runs.** 30 of BentoPDF's 74 node types, in topological order, one verb
+  each (`pdfops workflow nodes` prints the table). The other 44 (the converters
+  from Word, images, e-mail and the like, digital signature, PDF to image
   or text, colour effects, and so on) have no verb here and are refused, naming
   the node. A control that BentoPDF has and a verb here cannot honour (a
   watermark's opacity, say) is a warning, not silence.
+- **OCR.** `OCRNode` runs `Doc.OCR` (`language` eng only, `resolution` a scale on
+  72 DPI, `binarize`; `whitelist` is a warning, not honoured). The model is
+  the caller's: `-model <file.traineddata>`, or `-fetch-model` to download the
+  pinned one once; a workflow file never makes the program open a connection,
+  and without a model the node fails saying so. A page that cannot be read is
+  a warning printed after the run.
 - **A failing node stops the run** and is named: `Rotate (node n3): control
   "angle": 999 is outside -360..360`.
 - **Passwords are never in the file.** A control whose name holds `pass`,
