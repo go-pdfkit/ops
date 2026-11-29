@@ -150,8 +150,8 @@ func TestStoreWritesWholeFilesAndSaysWhyItCannot(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := store(filepath.Join(file, "sub"), Fast, []byte("x")); err == nil {
-		t.Error("a directory under a file was made")
+	if err := store(filepath.Join(file, "sub"), Fast, []byte("x")); err == nil || !strings.Contains(err.Error(), "mkdir") {
+		t.Errorf("a directory under a file: %v", err)
 	}
 	// The file cannot be written: the directory is read-only.
 	ro := filepath.Join(base, "ro")
@@ -160,8 +160,8 @@ func TestStoreWritesWholeFilesAndSaysWhyItCannot(t *testing.T) {
 	}
 	defer os.Chmod(ro, 0o700)
 	if os.Geteuid() != 0 {
-		if err := store(ro, Fast, []byte("x")); err == nil {
-			t.Error("a read-only directory took a file")
+		if err := store(ro, Fast, []byte("x")); err == nil || strings.Contains(err.Error(), "rename") {
+			t.Errorf("a read-only directory: %v, want the write to be what failed", err)
 		}
 	}
 	// The rename cannot be done: a non-empty directory holds the final name.
