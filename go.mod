@@ -18,7 +18,7 @@ require (
 	github.com/go-pdfkit/forms v0.6.0
 	github.com/go-pdfkit/pdffont v0.4.0
 	github.com/go-pdfkit/reader v0.21.1
-	github.com/go-pdfkit/render v0.71.1-0.20261129182126-ab5d20a49182
+	github.com/go-pdfkit/render v0.71.1-0.20261129201036-16f500a6c999
 	github.com/go-pdfkit/xfa v0.22.0
 	github.com/go-richdoc/markdown v0.13.0
 	github.com/go-richdoc/richdoc v0.10.0
