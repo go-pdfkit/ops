@@ -27,8 +27,8 @@ func TestBlankPagesDrawsUnderBothLimits(t *testing.T) {
 	if _, err := BlankPages(pdf, BlankOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if got.MaxDuration != maxUnlimitedDraw || got.MaxBytes != blankMaxBytes {
+	if got.MaxDuration != blankPageDraw || got.MaxBytes != blankMaxBytes {
 		t.Fatalf("drawn with MaxDuration %v, MaxBytes %d; want %v, %d",
-			got.MaxDuration, got.MaxBytes, maxUnlimitedDraw, int64(blankMaxBytes))
+			got.MaxDuration, got.MaxBytes, blankPageDraw, int64(blankMaxBytes))
 	}
 }

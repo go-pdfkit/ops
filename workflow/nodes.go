@@ -577,7 +577,7 @@ func runDeblank(x *exec) ([]item, error) {
 	}
 	// BentoPDF's threshold is a percentage of the page that may be ink.
 	return x.each(func(d *ops.Doc) error {
-		_, err := d.DropBlank(ops.BlankOptions{MaxInk: t / 100})
+		_, err := d.DropBlankContext(x.ctx, ops.BlankOptions{MaxInk: t / 100})
 		return err
 	})
 }

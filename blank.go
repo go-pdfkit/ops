@@ -6,7 +6,9 @@
 package ops
 
 import (
+	"context"
 	"fmt"
+	"time"
 
 	"github.com/go-gfx/gfx/raster"
 	"github.com/go-pdfkit/reader"
@@ -66,12 +68,28 @@ type BlankOptions struct {
 	// is a sticky note is blank paper somebody wrote on, and the note is not
 	// part of what was printed.
 	KeepAnnotations bool
+
+	// Timeout is how long the whole scan may take, every page together. Zero
+	// means half an hour.
+	//
+	// ⛔ A limit on each page alone is no limit on the file: a file of ten
+	// thousand pages that each take the whole of the per-page allowance is
+	// ten thousand times that. A page is drawn for no longer than this scan has
+	// left, so the scan ends when this does, and a context's own deadline ends it
+	// sooner (see [BlankPagesContext]).
+	Timeout time.Duration
 }
 
 // The measured defaults. See TestMeasureTheInkLadder for where they come from.
 const (
 	defaultBlankDPI  = 150.0
 	defaultTolerance = 12
+
+	// defaultBlankTotal is the time a whole scan gets when BlankOptions.Timeout
+	// is zero, and blankPageDraw the most one page of it may take: the OCR's own
+	// allowance for a page, which draws at twice the resolution.
+	defaultBlankTotal = 30 * time.Minute
+	blankPageDraw     = defaultOCRTimeout
 )
 
 func (o BlankOptions) dpi() float64 {
@@ -126,10 +144,28 @@ const blankMaxBytes = 512 << 20
 // distance from WHITE, not uniformity: a deliberately black separator sheet
 // carries information, and a measure of variance would delete it.
 func BlankPages(pdf []byte, opt BlankOptions) ([]int, error) {
+	return BlankPagesContext(context.Background(), pdf, opt)
+}
+
+// BlankPagesContext is [BlankPages] bounded by ctx as well as by opt.Timeout:
+// the scan ends, with the context's error, when either does, and a page's
+// drawing is never given more time than the scan has left (see drawContext on
+// what happens to a drawing still running). A nil ctx is [context.Background].
+func BlankPagesContext(ctx context.Context, pdf []byte, opt BlankOptions) ([]int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	d, err := reader.Open(pdf)
 	if err != nil {
 		return nil, err
 	}
+	total := opt.Timeout
+	if total <= 0 {
+		total = defaultBlankTotal
+	}
+	ctx, cancel := context.WithTimeout(ctx, total)
+	defer cancel()
+	deadline, _ := ctx.Deadline() // there is always one now
 	ropt := render.Options{
 		DPI:           opt.dpi(),
 		MaxPixels:     opt.MaxPixels,
@@ -137,14 +173,21 @@ func BlankPages(pdf []byte, opt BlankOptions) ([]int, error) {
 		// A file somebody else wrote is drawn under both of the renderer's limits,
 		// as every other draw here is: one page may not run for ever or hold what
 		// the default allows an adversarial page to claim.
-		MaxDuration: maxUnlimitedDraw,
+		MaxDuration: blankPageDraw,
 		MaxBytes:    blankMaxBytes,
 	}
 	tol := opt.tolerance()
 	var blank []int
 	for i := 1; i <= d.PageCount(); i++ {
-		img, err := ocrRender(d, i, ropt)
+		page := ropt
+		// What the scan has left, and at least a nanosecond: zero would mean no
+		// limit to the renderer.
+		page.MaxDuration = min(page.MaxDuration, max(time.Until(deadline), time.Nanosecond))
+		img, err := drawContext(ctx, ocrRender, d, i, page)
 		if err != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return nil, fmt.Errorf("page %d: blank-page scan stopped: %w", i, cerr)
+			}
 			return nil, fmt.Errorf("page %d: %w", i, err)
 		}
 		if inkFraction(img, tol) <= opt.MaxInk {
@@ -163,6 +206,11 @@ func BlankPages(pdf []byte, opt BlankOptions) ([]int, error) {
 // turned out to be blank would be told nothing was wrong while being given
 // something no reader can show. Every page blank is a result worth an error.
 func (d *Doc) DropBlank(opt BlankOptions) ([]int, error) {
+	return d.DropBlankContext(context.Background(), opt)
+}
+
+// DropBlankContext is [Doc.DropBlank] bounded by ctx, as [BlankPagesContext] is.
+func (d *Doc) DropBlankContext(ctx context.Context, opt BlankOptions) ([]int, error) {
 	// ⛔ No separate check for an empty document: Bytes refuses one, and that
 	// is the one place that should know a document with no pages cannot be
 	// written. A second copy of the rule here was a branch no test could
@@ -171,7 +219,7 @@ func (d *Doc) DropBlank(opt BlankOptions) ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	blank, err := BlankPages(pdf, opt)
+	blank, err := BlankPagesContext(ctx, pdf, opt)
 	if err != nil {
 		return nil, err
 	}
