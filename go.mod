@@ -9,16 +9,16 @@ require (
 	github.com/go-images/images v0.5.0
 	github.com/go-images/jpeg v0.3.0
 	github.com/go-images/ocr v0.2.0
-	github.com/go-ooxml/ooxml v0.8.0
+	github.com/go-ooxml/ooxml v0.9.0
 	github.com/go-ooxml/opc v0.2.1
 	github.com/go-opentype/fonts v0.14.0
-	github.com/go-opentype/opentype v0.22.0
+	github.com/go-opentype/opentype v0.27.0
 	github.com/go-pdfkit/document v0.2.0
-	github.com/go-pdfkit/extract v0.11.1-0.20261129201008-678eae5c9f3a
+	github.com/go-pdfkit/extract v0.11.1
 	github.com/go-pdfkit/forms v0.6.0
 	github.com/go-pdfkit/pdffont v0.4.0
-	github.com/go-pdfkit/reader v0.21.1
-	github.com/go-pdfkit/render v0.71.1-0.20261129201036-16f500a6c999
+	github.com/go-pdfkit/reader v0.22.0
+	github.com/go-pdfkit/render v0.71.1-0.20261201102513-d300b7a42af3
 	github.com/go-pdfkit/xfa v0.22.0
 	github.com/go-richdoc/markdown v0.13.0
 	github.com/go-richdoc/richdoc v0.10.0
