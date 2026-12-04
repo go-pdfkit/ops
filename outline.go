@@ -212,6 +212,17 @@ func (o *outliner) charge(n int) error {
 	return nil
 }
 
+// decode reads a stream's content, refusing in flight to produce more than the
+// document's outlining has left to read: the bound is checked as the bytes are
+// made, not once they are held (rewrite counts them again when it takes them).
+func (o *outliner) decode(s *reader.Stream) ([]byte, error) {
+	data, _, err := decodeWithin(o.src, s, int64(maxOutlineBytes-o.read))
+	if errors.Is(err, reader.ErrOverBudget) {
+		return nil, fmt.Errorf("%w: more than %d bytes of content", ErrOutlineTooLarge, maxOutlineBytes)
+	}
+	return data, err
+}
+
 // objCost is what a resource object built or copied directly costs: a node
 // each, and the length of its names.
 func objCost(o reader.Object) int {
@@ -462,7 +473,7 @@ func (o *outliner) member(entry reader.Object, subtype reader.Name, parent reade
 	if isRef {
 		o.forms[ref.Num] = out
 	}
-	data, _, err := o.src.DecodeStream(s)
+	data, err := o.decode(s)
 	if err != nil {
 		return nil, fmt.Errorf("ops: a form whose text was to be outlined could not be read: %w", err)
 	}
@@ -1196,7 +1207,7 @@ func (o *outliner) type3Form(f *render.GlyphFont, proc *reader.Stream, key type3
 	if kept {
 		o.type3[key] = out
 	}
-	data, _, err := o.src.DecodeStream(proc)
+	data, err := o.decode(proc)
 	if err != nil {
 		return reader.Ref{}, fmt.Errorf("ops: a Type 3 glyph whose text was to be outlined could not be read: %w", err)
 	}
