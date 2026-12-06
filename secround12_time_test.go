@@ -30,6 +30,34 @@ func TestR12PNGChunkLengthNearTheTop(t *testing.T) {
 	}
 }
 
+// A name tree whose budget is spent stops at its next kid, in both walks.
+func TestR12NameTreesStopWhenTheBudgetIsSpent(t *testing.T) {
+	src, err := reader.Open(simple(t, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := func(k string) reader.Dict {
+		return reader.Dict{"Names": reader.Array{reader.String(k), reader.Integer(1)}}
+	}
+	tree := reader.Dict{"Kids": reader.Array{leaf("a"), leaf("b")}}
+
+	budget := 1 // the root takes it
+	if _, ok := searchNameTree(src, tree, "b", 0, &budget); ok {
+		t.Error("searchNameTree went on past its budget")
+	}
+	budget = 1
+	n := 0
+	walkNameTree(src, tree, 0, &budget, func(string, reader.Object) { n++ })
+	if n != 0 {
+		t.Errorf("walkNameTree visited %d entries past its budget", n)
+	}
+	// With room, both find what is there.
+	budget = 100
+	if _, ok := searchNameTree(src, tree, "b", 0, &budget); !ok {
+		t.Error("searchNameTree lost a name within its budget")
+	}
+}
+
 // Drawing time is bounded for the whole call, not per page.
 func TestR12TotalDrawTimeIsBounded(t *testing.T) {
 	oldTotal, oldRender := maxTotalDraw, ocrRender
