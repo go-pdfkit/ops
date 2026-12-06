@@ -1,11 +1,14 @@
 package ops
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-pdfkit/reader"
 )
 
 // Round 13. /PageLabels: a /P prefix was copied into every page's label, the
@@ -153,7 +156,9 @@ func TestR13OutlineChainIsChargedPerNode(t *testing.T) {
 	}
 	var err2 error
 	alloc, wall := r13Alloc(func() { _, err2 = d.Bytes() })
-	if err2 != nil {
+	// Since round 14 the write may also be refused by the output budget, which
+	// is the bound of a chain that makes maxOutlineItems bookmarks from 350 B.
+	if err2 != nil && !errors.Is(err2, reader.ErrOutputBudget) {
 		t.Fatalf("Bytes: %v", err2)
 	}
 	// 6^32 visits uncharged. Charged: at most maxOutlineItems nodes.

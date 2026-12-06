@@ -30,7 +30,7 @@ import (
 
 const (
 	oracleK    = 64
-	oracleC    = 48 << 20
+	oracleC    = 32 << 20
 	oracleWall = 15 * time.Second
 )
 
@@ -39,6 +39,25 @@ const (
 // in proportion to the file: a 400-byte file may make 65536 of them, about
 // 80 MB. That ceiling is a constant, and this is where it is written down.
 var oracleSlack = map[string]int64{"r13-outline-shared-chain": 64 << 20}
+
+// oracleMethodK is the multiplier of a method that writes something onto EVERY
+// page. Its output is bounded by the output budget (64 units per input byte,
+// about a byte each), and the allocation that makes that output is about twelve
+// times it (measured: 9.7 MB written, 118 MB allocated, for a 172 KB file of
+// 1000 pages whose resources each page copies), so the allocation bound is 1024.
+var oracleMethodK = map[string]int64{
+	"Doc.Bates": 1024, "Doc.PageNumbers": 1024, "Doc.Stamp": 1024,
+	"Doc.Watermark": 1024, "Doc.OutlineText": 1024,
+}
+
+// oracleMethodSlack is room a method is given beyond oracleC, with the reason:
+// it draws a page into a raster before it measures it, and that raster is
+// bounded by the pixel cap of the renderer, not by the file (62 MB measured for
+// a 1-page file of 1 KB), and Compare renders both documents the same way.
+var oracleMethodSlack = map[string]int64{
+	"Doc.Deskew": 64 << 20, "Doc.DeskewContext": 64 << 20, "Doc.DropBlank": 64 << 20,
+	"Compare": 16 << 20,
+}
 
 // oracleSeed is one hostile file. Its size is what the bound is measured on.
 type oracleSeed struct {
@@ -72,6 +91,10 @@ func oracleSeeds() []oracleSeed {
 		{"r13-parse-quadratic", r13Prefixed(8, 20_000, "")},
 		{"r13-outline-shared-chain", r13OutlineChain(6)},
 		{"r13-runs-times-pages", r12Labelled(4000, "<</Nums["+runs.String()+"]>>", "")},
+		{"r14-struct-direct-fan-out", r14DirectFanOut(18)},
+		{"r14-reaches-pages-shared", r14ReachPerPage(1000, 1000)},
+		{"r14-large-mcid", r14MarkPerPage(32)},
+		{"r14-shared-title", r14OutlineSharedTitle(6, 4000)},
 	}
 }
 
@@ -154,15 +177,10 @@ func init() {
 		"Overlay", "Underlay", "Divide", "Poster", "Turn", "Attach", "Detach"} {
 		oracleExempt["Doc."+n] = pages
 	}
-	// NOT YET DRIVEN: these read page content or build content while they run.
-	// They are listed so that the debt is visible and so that a NEW method
-	// cannot join them unseen.
-	const debt = "NOT YET DRIVEN: reads page content eagerly; to be given a seed (round 14)"
-	for _, n := range []string{"AddFields", "DropBlank", "ContentsPage", "Deskew", "DeskewContext", "Mark",
-		"AddInvisibleText", "AddNotes", "AddFreeText", "OCR", "OutlineText", "RecolourText", "Place", "Picture",
-		"Redact", "Stamp", "Watermark", "PageNumbers", "Bates", "ReplaceText", "AddShapes"} {
-		oracleExempt["Doc."+n] = debt
-	}
+	// The methods that read page content or build content while they run are
+	// DRIVEN, in oracle_methods_test.go. OCR is the one that cannot be driven
+	// without a trained recogniser, and says why its cost is bounded.
+	oracleExempt["Doc.OCR"] = "needs a trained recogniser (nil is refused at the first line); its own cost is bounded before any page is drawn - the DPI is held between minOCRDPI and maxOCRDPI, MaxPixels is capped at MaxOCRPixels, a timeout and totalDraw end the run - and what it writes goes through Doc.Bytes, which is driven"
 }
 
 // oracleEntryPoints lists, from the source, what a caller can hand a PDF to.
@@ -293,9 +311,13 @@ func oracleRun(seed oracleSeed) string {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	limit := oracleK*int64(len(seed.file)) + oracleC + oracleSlack[seed.name]
 	for _, n := range names {
 		drive := oracleDrivers[n]
+		k := int64(oracleK)
+		if m := oracleMethodK[n]; m > k {
+			k = m
+		}
+		limit := k*int64(len(seed.file)) + oracleC + oracleSlack[seed.name] + oracleMethodSlack[n]
 		alloc, wall := r13Alloc(func() { _ = drive(seed.file) })
 		if alloc > limit || wall > oracleWall {
 			bad = append(bad, fmt.Sprintf("%s on %s: %d B allocated (limit %d) in %v", n, seed.name, alloc, limit, wall))
@@ -354,5 +376,35 @@ func TestOracleControlGoesRedWithoutTheLabelCharge(t *testing.T) {
 	labelWorkLimit = 1 << 30
 	if msg := oracleRun(seed); msg == "" {
 		t.Fatal("the oracle stayed green with the label charge removed: it measures nothing")
+	}
+}
+
+// The controls of round 14. The output budget is the root: with only it, and the
+// guards of the two walks taken away, every r14 seed stays green (a walk nobody
+// remembered is still bounded). With nothing, each goes red.
+func TestOracleControlsOfRound14(t *testing.T) {
+	var r14 []oracleSeed
+	for _, s := range oracleSeeds() {
+		if strings.HasPrefix(s.name, "r14-") {
+			r14 = append(r14, s)
+		}
+	}
+	if len(r14) != 4 {
+		t.Fatalf("%d r14 seeds", len(r14))
+	}
+	saved := guards
+	defer func() { guards = saved }()
+
+	guards.budget, guards.direct, guards.roots = true, false, false
+	for _, s := range r14 {
+		if msg := oracleRun(s); msg != "" {
+			t.Errorf("red with the output budget alone: %s", msg)
+		}
+	}
+	guards.budget, guards.direct, guards.roots = false, false, false
+	for _, s := range r14 {
+		if msg := oracleRun(s); msg == "" {
+			t.Errorf("%s stayed green with every guard removed: it measures nothing", s.name)
+		}
 	}
 }

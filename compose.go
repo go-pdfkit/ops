@@ -5,6 +5,7 @@ import (
 	"compress/zlib"
 	"fmt"
 	"math"
+	"sync"
 
 	"github.com/go-pdfkit/reader"
 )
@@ -381,6 +382,8 @@ func boxArray(b [4]float64) reader.Array {
 	return reader.Array{reader.Real(b[0]), reader.Real(b[1]), reader.Real(b[2]), reader.Real(b[3])}
 }
 
+var zlibWriters sync.Pool
+
 // contentStream makes a stream out of content this package generated,
 // compressed, since it was decoded to get here and would otherwise go back out
 // several times its size.
@@ -393,10 +396,18 @@ func contentStream(data []byte, extra reader.Dict) *reader.Stream {
 		return &reader.Stream{Dict: d}
 	}
 	var buf bytes.Buffer
-	zw := zlib.NewWriter(&buf)
+	// A zlib writer is about two megabytes of tables, so a page of ten bytes
+	// would cost two megabytes: one is kept and reset for the next.
+	zw, _ := zlibWriters.Get().(*zlib.Writer)
+	if zw == nil {
+		zw = zlib.NewWriter(&buf)
+	} else {
+		zw.Reset(&buf)
+	}
 	// A bytes.Buffer never fails to take bytes, and Close only flushes.
 	zw.Write(data)
 	zw.Close()
+	zlibWriters.Put(zw)
 	d["Filter"] = reader.Name("FlateDecode")
 	return &reader.Stream{Dict: d, Raw: buf.Bytes()}
 }

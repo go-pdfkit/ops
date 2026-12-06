@@ -135,6 +135,11 @@ func (d *Doc) readOutlineChain(w *reader.Writer, src *reader.Document, first rea
 		// be read here and never spent, so a chain whose nodes all name the
 		// same /First cost chain-length to the power of the depth.
 		*budget--
+		// ⛔ AND DRAWN ON THE WRITER'S BUDGET, with the title it carries: one
+		// title shared by every bookmark is written into every one of them.
+		if !w.Spend(structVisit) {
+			break
+		}
 		ref, isRef := entry.(reader.Ref)
 		if isRef {
 			if seen[ref.Num] {
@@ -162,6 +167,9 @@ func (d *Doc) readOutlineChain(w *reader.Writer, src *reader.Document, first rea
 			dest = nil
 		}
 		title, _ := reader.ToString(resolve(src, node.Get("Title")))
+		if !w.Spend(int64(len(title))) {
+			break
+		}
 		out = append(out, outlineItem{title: title, dest: dest, children: children})
 		entry = node.Get("Next")
 		if entry.Kind() == reader.KindNull {
