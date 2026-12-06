@@ -102,6 +102,20 @@ func TestR12TotalDrawTimeIsBounded(t *testing.T) {
 	}
 }
 
+// A draw cut short by the deadline is reported as the deadline, not as a fault
+// of the page; any other failure names its page.
+func TestR12PageErrorKeepsTheContextsEnd(t *testing.T) {
+	boom := errors.New("boom")
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := pageError(ctx, 3, boom); err == nil || err.Error() != "page 3: boom" || !errors.Is(err, boom) {
+		t.Fatalf("a live context: %v", err)
+	}
+	cancel()
+	if err := pageError(ctx, 3, boom); err != context.Canceled {
+		t.Fatalf("an ended context: %v", err)
+	}
+}
+
 func TestR12OCRTotalDrawTimeIsBounded(t *testing.T) {
 	old := maxTotalDraw
 	defer func() { maxTotalDraw = old }()
