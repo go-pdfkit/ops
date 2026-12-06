@@ -22,7 +22,21 @@ func viaDoc(fn func(d *Doc) error) func([]byte) error {
 	}
 }
 
+// viaTwo drives a method that takes a second document, which is the same file.
+func viaTwo(fn func(d, o *Doc) error) func([]byte) error {
+	return func(f []byte) error {
+		return onDoc(f, func(d *Doc) {
+			if o, err := Open(f); err == nil {
+				_ = fn(d, o)
+			}
+			_, _ = d.Bytes()
+		})
+	}
+}
+
 func init() {
+	oracleDrivers["Doc.Overlay"] = viaTwo(func(d, o *Doc) error { return d.Overlay(o) })
+	oracleDrivers["Doc.Underlay"] = viaTwo(func(d, o *Doc) error { return d.Underlay(o) })
 	box := QuadOf(0, 0, 5, 5)
 	for name, fn := range map[string]func(d *Doc) error{
 		"AddFields": func(d *Doc) error { return d.AddFields(forms.Field{}) },
@@ -36,6 +50,12 @@ func init() {
 			_, err := d.DeskewContext(context.Background(), DeskewOptions{})
 			return err
 		},
+		// Round 15: the page rearrangers build a new page out of the old ones, so
+		// what the pages share is read once per page unless they say otherwise.
+		"NUp":              func(d *Doc) error { return d.NUp(2) },
+		"Booklet":          func(d *Doc) error { return d.Booklet() },
+		"Divide":           func(d *Doc) error { return d.Divide(2, 2) },
+		"Poster":           func(d *Doc) error { return d.Poster(2, 2) },
 		"Mark":             func(d *Doc) error { return d.Mark(Markup{Page: 1, Quads: []Quad{box}}) },
 		"AddInvisibleText": func(d *Doc) error { return d.AddInvisibleText(1, []Word{{Text: "x", Box: [4]float64{0, 0, 5, 5}}}) },
 		"AddNotes":         func(d *Doc) error { return d.AddNotes(Note{Page: 1, Contents: "x"}) },

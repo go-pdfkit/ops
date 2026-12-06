@@ -48,6 +48,9 @@ var oracleSlack = map[string]int64{"r13-outline-shared-chain": 64 << 20}
 var oracleMethodK = map[string]int64{
 	"Doc.Bates": 1024, "Doc.PageNumbers": 1024, "Doc.Stamp": 1024,
 	"Doc.Watermark": 1024, "Doc.OutlineText": 1024,
+	// Round 15: Divide and Poster make rows x cols pages out of each page, and
+	// Overlay and Underlay write the other file's page onto every page.
+	"Doc.Divide": 1024, "Doc.Poster": 1024, "Doc.Overlay": 1024, "Doc.Underlay": 1024,
 }
 
 // oracleMethodSlack is room a method is given beyond oracleC, with the reason:
@@ -57,6 +60,16 @@ var oracleMethodK = map[string]int64{
 var oracleMethodSlack = map[string]int64{
 	"Doc.Deskew": 64 << 20, "Doc.DeskewContext": 64 << 20, "Doc.DropBlank": 64 << 20,
 	"Compare": 16 << 20,
+	// OutlineText writes at most maxOutlineBytes (64 MiB, a constant and not a
+	// share of the file) of paths and resources, charged page by page as they are
+	// built; the allocation behind that output is about 2.4 times it (154 MB
+	// measured for a 250-page file whose pages inherit one resource dictionary of
+	// 2000 entries), so what it is given beyond the proportional bound is 128 MiB.
+	"Doc.OutlineText": 128 << 20,
+	// RecolourText inflates a page's content once and writes it back changed: the
+	// inflating buffer grows by doubling (21 MB of allocation for 4 MB of content,
+	// measured) and the rewritten copy is another.
+	"Doc.RecolourText": 16 << 20,
 }
 
 // oracleSeed is one hostile file. Its size is what the bound is measured on.
@@ -84,7 +97,7 @@ func oracleSeeds() []oracleSeed {
 			runs.WriteString("4000<</S/D>>")
 		}
 	}
-	return []oracleSeed{
+	return append([]oracleSeed{
 		{"honest", r12Labelled(300, "<</Nums[0 <</S/r>>5 <</S/D/P(A-)>>]>>", "")},
 		{"r12-tree-fan-out", r12Labelled(1, "10 0 R", fan.String())},
 		{"r13-prefix-per-page", r13Prefixed(2000, 100_000, "/S/D")},
@@ -95,7 +108,7 @@ func oracleSeeds() []oracleSeed {
 		{"r14-reaches-pages-shared", r14ReachPerPage(1000, 1000)},
 		{"r14-large-mcid", r14MarkPerPage(32)},
 		{"r14-shared-title", r14OutlineSharedTitle(6, 4000)},
-	}
+	}, r15Seeds()...)
 }
 
 // oracleDrivers: the entry points that read a file, each run on the bytes.
@@ -173,8 +186,7 @@ func init() {
 	}
 	const pages = "rearranges the page list Open built (bounded by Open); the file is read again only in Doc.Bytes, which is driven"
 	for _, n := range []string{"Append", "Select", "Delete", "Move", "Rotate", "SetRotation", "Crop", "Resize",
-		"Split", "SplitAt", "Interleave", "OnePage", "DuplexCollate", "Blank", "InsertBlank", "NUp", "Booklet",
-		"Overlay", "Underlay", "Divide", "Poster", "Turn", "Attach", "Detach"} {
+		"Split", "SplitAt", "Interleave", "OnePage", "DuplexCollate", "Blank", "InsertBlank", "Turn", "Attach", "Detach"} {
 		oracleExempt["Doc."+n] = pages
 	}
 	// The methods that read page content or build content while they run are
