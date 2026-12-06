@@ -131,6 +131,10 @@ func (d *Doc) readOutlineChain(w *reader.Writer, src *reader.Document, first rea
 	seen := map[int]bool{}
 	entry := first
 	for *budget > 0 {
+		// ⛔ EVERY NODE VISITED IS CHARGED, kept or dropped. The budget used to
+		// be read here and never spent, so a chain whose nodes all name the
+		// same /First cost chain-length to the power of the depth.
+		*budget--
 		ref, isRef := entry.(reader.Ref)
 		if isRef {
 			if seen[ref.Num] {
