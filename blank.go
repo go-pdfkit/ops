@@ -165,16 +165,23 @@ func BlankPagesContext(ctx context.Context, pdf []byte, opt BlankOptions) ([]int
 		}
 		img, err := drawContext(ctx, ocrRender, d, i, page)
 		if err != nil {
-			if cerr := ctx.Err(); cerr != nil {
-				return nil, cerr
-			}
-			return nil, fmt.Errorf("page %d: %w", i, err)
+			return nil, pageError(ctx, i, err)
 		}
 		if inkFraction(img, tol) <= opt.MaxInk {
 			blank = append(blank, i)
 		}
 	}
 	return blank, nil
+}
+
+// pageError is what a failed draw of page i is reported as: the context's own
+// error when the time is over (a draw cut short by the deadline is the deadline,
+// not a fault of the page), otherwise the draw's error named by its page.
+func pageError(ctx context.Context, i int, err error) error {
+	if cerr := ctx.Err(); cerr != nil {
+		return cerr
+	}
+	return fmt.Errorf("page %d: %w", i, err)
 }
 
 // DropBlank removes the pages that hold almost nothing and reports which went,
