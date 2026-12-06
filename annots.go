@@ -167,10 +167,27 @@ func (d *Doc) annotsOf(p Page, src reader.Dict) (reader.Array, bool) {
 	return list, ok && len(list) > 0
 }
 
+// annotEntryCost is what one entry of a copied annotation is charged, and
+// annotBaseCost what the annotation itself is: its dictionary, its new number
+// and its place in the list of annotations kept (measured at about 450 bytes
+// for an annotation of one entry).
+const (
+	annotEntryCost = 96
+	annotBaseCost  = 384
+)
+
+// annotCharged is false only in the test that shows the charge is what holds.
+var annotCharged = true
+
 // copyAnnot copies one annotation, or reports nil when it should not survive.
 func (d *Doc) copyAnnot(w *reader.Writer, p Page, annot reader.Dict, where destinations) reader.Dict {
 	subtype, _ := reader.ToName(annot.Get("Subtype"))
 	if d.sanitize && dangerousAnnots[subtype] {
+		return nil
+	}
+	// ⛔ Charged BEFORE the dictionary is built: a /Annots array shared by many
+	// pages is walked once per page, and every walk makes its own copies.
+	if annotCharged && !w.Spend(annotBaseCost+annotEntryCost*int64(len(annot))) {
 		return nil
 	}
 	out := reader.Dict{}
