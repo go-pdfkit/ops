@@ -44,6 +44,7 @@ func (d *Doc) Bytes() ([]byte, error) {
 	if d.packed {
 		w = reader.NewPackedWriter(d.version)
 	}
+	d.setBudget(w)
 	d.forms = map[string]reader.Ref{}
 	defer func() { d.forms = nil }()
 	var gerr error
