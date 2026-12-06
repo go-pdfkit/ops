@@ -11,6 +11,27 @@ import (
 	"testing"
 )
 
+// Each factor of gridBound is refused on its own, since a product of huge
+// factors wraps to something small: the guards before the product are what
+// keeps it from being taken, so each is asserted with the other two at 1 or 2.
+func TestGridBoundFactors(t *testing.T) {
+	refused := [][3]int{
+		{MaxGridPages + 1, 1, 1}, {1, MaxGridPages + 1, 1}, {1, 1, MaxGridPages + 1},
+		{math.MaxInt, 2, 2}, {2, math.MaxInt, 2}, {2, 2, math.MaxInt},
+		{math.MaxInt, math.MaxInt, math.MaxInt}, {1 << 22, 1 << 22, 1 << 22},
+	}
+	for _, c := range refused {
+		if err := gridBound(c[0], c[1], c[2]); !errors.Is(err, ErrTooManyPages) {
+			t.Errorf("gridBound%v = %v, want ErrTooManyPages", c, err)
+		}
+	}
+	for _, c := range [][3]int{{MaxGridPages, 1, 1}, {1, MaxGridPages, 1}, {1, 1, MaxGridPages}, {1, 1, 1}} {
+		if err := gridBound(c[0], c[1], c[2]); err != nil {
+			t.Errorf("gridBound%v = %v at the bound", c, err)
+		}
+	}
+}
+
 // across and down are the caller's, and pages*across*down is what is
 // allocated: a grid past MaxGridPages is refused before any of it is.
 func TestGridsPastTheBoundAreRefused(t *testing.T) {

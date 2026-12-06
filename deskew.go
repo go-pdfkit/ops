@@ -134,6 +134,8 @@ func SkewAnglesContext(ctx context.Context, pdf []byte, opt DeskewOptions) ([]Pa
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	ctx, stop := totalDraw(ctx)
+	defer stop()
 	d, err := reader.Open(pdf)
 	if err != nil {
 		return nil, err

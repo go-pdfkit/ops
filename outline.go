@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-pdfkit/reader"
 	"github.com/go-pdfkit/render"
@@ -129,8 +130,11 @@ func (d *Doc) outlinedPage(w *reader.Writer, p Page, src reader.Dict) ([]byte, r
 	}
 	o := d.outliners[p.src]
 	if o == nil {
+		if d.outlineEnd.at.IsZero() {
+			d.outlineEnd.at = outlineClock().Add(maxOutlineTime)
+		}
 		o = &outliner{w: w, src: p.src, ol: render.NewOutliner(p.src), forms: map[int]reader.Ref{},
-			type3: map[type3Key]reader.Ref{}, pages: map[outPageKey]pageOut{}}
+			type3: map[type3Key]reader.Ref{}, pages: map[outPageKey]pageOut{}, end: &d.outlineEnd}
 		d.outliners[p.src] = o
 	}
 	d.outlineSkipped += o.annotationsWithText(src)
@@ -177,7 +181,23 @@ type outliner struct {
 
 	// The write in progress, against the bounds.
 	glyphs, read, wrote int
+	// end is the time the write's outlining must be over by, shared by every
+	// outliner of the write.
+	end *outlineTime
 }
+
+// An outlineTime is a point in time, in a type of its own so that the zero
+// value means "not yet set" for the write that owns it.
+type outlineTime struct{ at time.Time }
+
+// maxOutlineTime is how long the outlining of one write may take, all pages and
+// all source documents together: the work bounds below cap what is produced, and
+// this caps the time a page of slow fonts may take to produce it. A variable
+// so that a test can lower it.
+var maxOutlineTime = 30 * time.Minute
+
+// outlineClock is the time source of maxOutlineTime; a test replaces it.
+var outlineClock = time.Now
 
 // A type3Key is a glyph of a font that is an object (font >= 0) or a direct
 // dictionary (dict, the identity of the map the document holds it in).
@@ -205,6 +225,9 @@ var traceCharge func(n int)
 func (o *outliner) charge(n int) error {
 	if traceCharge != nil {
 		traceCharge(n)
+	}
+	if outlineClock().After(o.end.at) {
+		return fmt.Errorf("%w: took longer than %v", ErrOutlineTooLarge, maxOutlineTime)
 	}
 	if o.wrote += n; o.wrote > maxOutlineBytes {
 		return fmt.Errorf("%w: more than %d bytes of paths", ErrOutlineTooLarge, maxOutlineBytes)

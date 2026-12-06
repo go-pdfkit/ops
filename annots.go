@@ -306,7 +306,8 @@ func lookupNamedDestination(src *reader.Document, name string) (reader.Object, b
 	// The modern place: /Names /Dests, a name tree.
 	if names, ok := src.GetDict(cat, "Names"); ok {
 		if tree, ok := src.GetDict(names, "Dests"); ok {
-			if o, ok := searchNameTree(src, tree, name, 0); ok {
+			budget := maxTreeNodes
+			if o, ok := searchNameTree(src, tree, name, 0, &budget); ok {
 				return o, true
 			}
 		}
@@ -324,12 +325,12 @@ func lookupNamedDestination(src *reader.Document, name string) (reader.Object, b
 const maxNameTreeDepth = 32
 
 // searchNameTree walks a name tree looking for one key.
-func searchNameTree(src *reader.Document, node reader.Dict, name string, depth int) (reader.Object, bool) {
-	if depth > maxNameTreeDepth {
+func searchNameTree(src *reader.Document, node reader.Dict, name string, depth int, budget *int) (reader.Object, bool) {
+	if depth > maxNameTreeDepth || !spendTree(budget) {
 		return nil, false
 	}
 	if arr, ok := resolveArray(src, node.Get("Names")); ok {
-		for i := 0; i+1 < len(arr); i += 2 {
+		for i := 0; i+1 < len(arr) && spendTree(budget); i += 2 {
 			key, ok := reader.ToString(resolve(src, arr[i]))
 			if !ok || string(key) != name {
 				continue
@@ -342,11 +343,14 @@ func searchNameTree(src *reader.Document, node reader.Dict, name string, depth i
 		return nil, false
 	}
 	for _, kid := range kids {
+		if *budget <= 0 {
+			break
+		}
 		child, ok := resolveDict(src, kid)
 		if !ok {
 			continue
 		}
-		if o, ok := searchNameTree(src, child, name, depth+1); ok {
+		if o, ok := searchNameTree(src, child, name, depth+1, budget); ok {
 			return o, true
 		}
 	}

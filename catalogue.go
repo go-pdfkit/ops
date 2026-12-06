@@ -203,8 +203,9 @@ func (d *Doc) keepForm(w *reader.Writer, src *reader.Document, catalog reader.Di
 		out[k] = w.Copy(src, v)
 	}
 	var list reader.Array
+	budget := maxTreeNodes
 	for _, entry := range fields {
-		if ref, ok := d.keepField(w, src, entry, kept, reader.Ref{}, 0); ok {
+		if ref, ok := d.keepField(w, src, entry, kept, reader.Ref{}, 0, &budget); ok {
 			list = append(list, ref)
 		}
 	}
@@ -224,8 +225,10 @@ const maxFieldDepth = 32
 // A field that is itself a widget on a page — which is how nearly every field
 // with one place on the page is written — is already in the output, so what is
 // wanted is the number it was given, not a second copy of it.
-func (d *Doc) keepField(w *reader.Writer, src *reader.Document, entry reader.Object, kept *keptAnnots, parent reader.Ref, depth int) (reader.Ref, bool) {
-	if depth > maxFieldDepth {
+func (d *Doc) keepField(w *reader.Writer, src *reader.Document, entry reader.Object, kept *keptAnnots, parent reader.Ref, depth int, budget *int) (reader.Ref, bool) {
+	// ⛔ Visits are bounded as well as depth: a field naming the next one many
+	// times is read once per name, not once.
+	if depth > maxFieldDepth || !spendTree(budget) {
 		return reader.Ref{}, false
 	}
 	if ref, ok := kept.find(src, entry); ok {
@@ -251,7 +254,7 @@ func (d *Doc) keepField(w *reader.Writer, src *reader.Document, entry reader.Obj
 	ref := w.Reserve()
 	var list reader.Array
 	for _, kid := range kids {
-		if got, ok := d.keepField(w, src, kid, kept, ref, depth+1); ok {
+		if got, ok := d.keepField(w, src, kid, kept, ref, depth+1, budget); ok {
 			list = append(list, got)
 		}
 	}

@@ -105,6 +105,9 @@ type Doc struct {
 	outliners      map[*reader.Document]*outliner
 	outlineRes     reader.Dict
 	outlineSkipped int
+	// outlineEnd is when the outlining of the write in progress must be over: one
+	// time for the whole write, however many pages and source documents it has.
+	outlineEnd outlineTime
 
 	// glyphless is the shared font of the invisible text of the write in
 	// progress, nil outside one and when no page has any.

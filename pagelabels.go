@@ -192,7 +192,8 @@ func sourceLabels(src *reader.Document) []string {
 	// does not get past Open. Indexing a nil Dict is nothing, which is the
 	// answer.
 	catalog, _ := src.Catalog()
-	nums := numberTree(src, catalog["PageLabels"], 0)
+	budget := maxTreeNodes
+	nums := numberTree(src, catalog["PageLabels"], 0, &budget)
 	if len(nums) == 0 {
 		return nil
 	}
@@ -207,10 +208,10 @@ func sourceLabels(src *reader.Document) []string {
 		}
 		style := LabelStyle(run.style)
 		at := run.start
-		for p := run.at; p < end && p < count; p++ {
-			if p < 0 {
-				continue
-			}
+		// ⛔ A negative key starts at page zero by ARITHMETIC: counting up to it
+		// one step at a time cost a step per unit of the key (2^31 of them from
+		// a 30-byte file). The label of page zero is still run.start.
+		for p := max(run.at, 0); p < end && p < count; p++ {
 			out[p] = run.prefix + style.format(at)
 			at++
 		}
@@ -233,9 +234,13 @@ type labelRun struct {
 // ⛔ depth is bounded. A number tree is a tree of /Kids, and a file can point
 // one of them back at its parent — a loop that a reader following /Kids
 // follows for ever.
-func numberTree(src *reader.Document, node reader.Object, depth int) []labelRun {
+//
+// ⛔ VISITS are bounded too, by one budget shared by the whole walk: a depth
+// bound alone lets a node name the next one four times and costs 4^32 visits
+// (780 bytes of file, 1.26 GB measured). The same budget counts the runs kept.
+func numberTree(src *reader.Document, node reader.Object, depth int, budget *int) []labelRun {
 	const maxTreeDepth = 32
-	if depth > maxTreeDepth {
+	if depth > maxTreeDepth || !spendTree(budget) {
 		return nil
 	}
 	dict, ok := follow(src, node).(reader.Dict)
@@ -246,6 +251,9 @@ func numberTree(src *reader.Document, node reader.Object, depth int) []labelRun 
 	if nums, ok := follow(src, dict["Nums"]).(reader.Array); ok {
 		// Nums is a flat array of alternating key and value.
 		for i := 0; i+1 < len(nums); i += 2 {
+			if !spendTree(budget) {
+				break
+			}
 			key, ok := follow(src, nums[i]).(reader.Integer)
 			if !ok {
 				continue
@@ -269,7 +277,10 @@ func numberTree(src *reader.Document, node reader.Object, depth int) []labelRun 
 	}
 	if kids, ok := follow(src, dict["Kids"]).(reader.Array); ok {
 		for _, kid := range kids {
-			out = append(out, numberTree(src, kid, depth+1)...)
+			if *budget <= 0 {
+				break
+			}
+			out = append(out, numberTree(src, kid, depth+1, budget)...)
 		}
 	}
 	return out
@@ -500,6 +511,10 @@ func fromRoman(text string) (int, bool) {
 	return n, true
 }
 
+// maxLetterNumber is the largest number written in letters: 26*256 is a label
+// of 256 letters at most.
+const maxLetterNumber = 26 * 256
+
 // letters writes a number as a page label's letters: A..Z, then AA..ZZ.
 //
 // ⛔ This is NOT a spreadsheet column. ISO 32000-1 table 159 says the letters
@@ -509,6 +524,12 @@ func fromRoman(text string) (int, bool) {
 func letters(n int) string {
 	if n < 1 {
 		return ""
+	}
+	// ⛔ Bounded: the label has (n-1)/26+1 letters, so a /St of 26 million cost a
+	// megabyte PER PAGE. Past the bound it is written in decimal, as roman does,
+	// and the label stays short whatever the file asks for.
+	if n > maxLetterNumber {
+		return fmt.Sprint(n)
 	}
 	round := (n-1)/26 + 1
 	letter := byte('A' + (n-1)%26)
@@ -531,7 +552,8 @@ func fromLetters(text string) (int, bool) {
 	// for every text that reaches this line, which made `if letters(n) !=
 	// text` dead code that no test could reach. The canonicity is proved by
 	// the loop, not by writing the answer out again.
-	return (len(text)-1)*26 + int(text[0]-'A') + 1, true
+	n := (len(text)-1)*26 + int(text[0]-'A') + 1
+	return n, n <= maxLetterNumber
 }
 
 // follow resolves a reference and hands back nothing when it cannot.
