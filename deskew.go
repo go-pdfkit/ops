@@ -148,7 +148,7 @@ func SkewAnglesContext(ctx context.Context, pdf []byte, opt DeskewOptions) ([]Pa
 		// "No limit" still tells the renderer when to stop: a drawing the context
 		// abandons (see drawContext) runs until the renderer's own limit ends it,
 		// and with none that is never.
-		ropt.MaxDuration = maxUnlimitedDraw
+		ropt.MaxDuration = drawLimit(0)
 	}
 	sopt := imageops.SkewOptions{MaxPixels: opt.MaxPixels}
 	out := make([]PageSkew, 0, d.PageCount())

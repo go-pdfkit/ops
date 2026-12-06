@@ -81,7 +81,9 @@ type OCROptions struct {
 	//
 	// A cancelled context ends the run at once, even in the middle of drawing a
 	// page; the drawing itself is abandoned and ends by the renderer's own time
-	// limit, so with no Timeout and no deadline it is not interrupted.
+	// limit. "No limit" is given to the renderer as a 30-minute ceiling (it
+	// would otherwise apply its own 30 s default), so a negative Timeout with
+	// no deadline still ends a runaway drawing after 30 minutes.
 	Timeout time.Duration
 	// PSM is the page segmentation mode: ocr.PSMAuto (the default), PSMBlock or
 	// PSMLine.
@@ -90,6 +92,17 @@ type OCROptions struct {
 	// which is what a browser tab can hold; a page that would be larger is drawn
 	// at a lower DPI, with a warning, rather than refused. Above 2^28 is refused.
 	MaxPixels int
+}
+
+// drawLimit is the time given to the renderer for one page: d when it is
+// positive, else maxUnlimitedDraw. The renderer reads zero as its own 30 s
+// default and negative as unbounded, so "no limit" is always spelled as the
+// ceiling here, by this one function, at every place that draws.
+func drawLimit(d time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return maxUnlimitedDraw
 }
 
 // The defaults.
@@ -360,6 +373,8 @@ func (d *Doc) ocrPage(ctx context.Context, src *reader.Document, rec *lstm.Recog
 			return nil, "", 0, usedDPI, 0, context.DeadlineExceeded
 		}
 	}
+	// Zero would be the renderer's own default (30 s), not "no limit".
+	draw = drawLimit(draw)
 	// The drawing is waited for only as long as ctx lasts (see drawContext): a
 	// cancelled run returns at once instead of when the renderer notices.
 	img, rerr := drawContext(ctx, ocrRender, src, pn, render.Options{DPI: usedDPI, MaxPixels: maxPixels, MaxDuration: draw})
