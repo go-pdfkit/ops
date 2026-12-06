@@ -255,14 +255,17 @@ func TestSecR14ControlsGoRedWithoutTheirGuards(t *testing.T) {
 func TestSecR14ChunkOverrunIsComparedInSixtyFourBits(t *testing.T) {
 	for _, c := range []struct {
 		length  uint32
-		rest    int
+		rest    int64
 		overrun bool
 	}{
 		{0, 0, false}, {5, 5, false}, {6, 5, true},
 		{0xFFFFFFFF, 0, true}, {0xFFFFFFF4, 0, true}, {1 << 31, 1<<31 - 1, true},
 		{1 << 31, 1 << 31, false}, {0xFFFFFFFF, 1 << 40, false},
 	} {
-		if got := chunkOverruns(c.length, c.rest); got != c.overrun {
+		if int64(int(c.rest)) != c.rest {
+			continue // a length no slice of a 32-bit build can have
+		}
+		if got := chunkOverruns(c.length, int(c.rest)); got != c.overrun {
 			t.Errorf("chunkOverruns(%d, %d) = %v", c.length, c.rest, got)
 		}
 	}
