@@ -137,7 +137,7 @@ func BlankPages(pdf []byte, opt BlankOptions) ([]int, error) {
 		// A file somebody else wrote is drawn under both of the renderer's limits,
 		// as every other draw here is: one page may not run for ever or hold what
 		// the default allows an adversarial page to claim.
-		MaxDuration: maxUnlimitedDraw,
+		MaxDuration: drawLimit(0),
 		MaxBytes:    blankMaxBytes,
 	}
 	tol := opt.tolerance()
