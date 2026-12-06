@@ -6,7 +6,9 @@
 package ops
 
 import (
+	"context"
 	"fmt"
+	"time"
 
 	"github.com/go-gfx/gfx/raster"
 	"github.com/go-pdfkit/reader"
@@ -126,6 +128,19 @@ const blankMaxBytes = 512 << 20
 // distance from WHITE, not uniformity: a deliberately black separator sheet
 // carries information, and a measure of variance would delete it.
 func BlankPages(pdf []byte, opt BlankOptions) ([]int, error) {
+	return BlankPagesContext(context.Background(), pdf, opt)
+}
+
+// BlankPagesContext is [BlankPages] bounded by ctx as well as by the time a
+// whole scan may take (see totalDraw): a page is never given more time than is
+// left, and when the time is over the call returns its error. A nil ctx is
+// [context.Background].
+func BlankPagesContext(ctx context.Context, pdf []byte, opt BlankOptions) ([]int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, stop := totalDraw(ctx)
+	defer stop()
 	d, err := reader.Open(pdf)
 	if err != nil {
 		return nil, err
@@ -143,8 +158,16 @@ func BlankPages(pdf []byte, opt BlankOptions) ([]int, error) {
 	tol := opt.tolerance()
 	var blank []int
 	for i := 1; i <= d.PageCount(); i++ {
-		img, err := ocrRender(d, i, ropt)
+		page := ropt
+		if dl, ok := ctx.Deadline(); ok {
+			// At least a nanosecond: zero would be the renderer's default.
+			page.MaxDuration = max(min(page.MaxDuration, time.Until(dl)), time.Nanosecond)
+		}
+		img, err := drawContext(ctx, ocrRender, d, i, page)
 		if err != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return nil, cerr
+			}
 			return nil, fmt.Errorf("page %d: %w", i, err)
 		}
 		if inkFraction(img, tol) <= opt.MaxInk {

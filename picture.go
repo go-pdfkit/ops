@@ -300,10 +300,13 @@ func pngDPI(data []byte) (dx, dy float64, ok bool) {
 		return 0, 0, false
 	}
 	for i := 8; i+12 <= len(data); {
-		n := int(binary.BigEndian.Uint32(data[i:]))
-		if n < 0 || i+12+n > len(data) {
+		// ⛔ Compared in 64 bits and without the sum: i+12+n wraps on a 32-bit
+		// build for a length near 2^32, and passes the check it was written for.
+		length := binary.BigEndian.Uint32(data[i:])
+		if int64(length) > int64(len(data)-i-12) {
 			return 0, 0, false
 		}
+		n := int(length)
 		kind := string(data[i+4 : i+8])
 		body := data[i+8 : i+8+n]
 		if kind == "pHYs" && n >= 9 && body[8] == 1 {

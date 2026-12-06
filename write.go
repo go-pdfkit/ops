@@ -75,7 +75,7 @@ func (d *Doc) Bytes() ([]byte, error) {
 		}
 	}
 	d.redactErr = nil
-	d.outliners, d.outlineRes, d.outlineSkipped = nil, nil, 0
+	d.outliners, d.outlineRes, d.outlineSkipped, d.outlineEnd = nil, nil, 0, outlineTime{}
 	for i, p := range d.pages {
 		dicts[i] = d.buildPage(w, p, pagesRef, where, kept)
 	}

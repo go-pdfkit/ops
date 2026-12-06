@@ -105,6 +105,18 @@ func drawLimit(d time.Duration) time.Duration {
 	return maxUnlimitedDraw
 }
 
+// maxTotalDraw is the time one call may spend drawing pages, all of them
+// together. A limit per page is a limit times the page count, and the page
+// count is the file's to choose; this is the one limit that does not scale
+// with it. A variable so that a test can lower it.
+var maxTotalDraw = 2 * time.Hour
+
+// totalDraw bounds ctx by maxTotalDraw. A context that ends sooner keeps its own
+// deadline: this only ever shortens.
+func totalDraw(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, maxTotalDraw)
+}
+
 // The defaults.
 const (
 	defaultOCRDPI     = 300.0
@@ -170,6 +182,8 @@ func (d *Doc) OCR(ctx context.Context, rec *lstm.Recognizer, opt OCROptions) (*O
 	if rec == nil {
 		return nil, errors.New("ops: OCR needs a recogniser")
 	}
+	ctx, stop := totalDraw(ctx)
+	defer stop()
 	dpi := opt.DPI
 	if dpi == 0 {
 		dpi = defaultOCRDPI
@@ -372,6 +386,11 @@ func (d *Doc) ocrPage(ctx context.Context, src *reader.Document, rec *lstm.Recog
 			warn(pn, OCRRecognizeTimeout, "the page's time was over before it was drawn")
 			return nil, "", 0, usedDPI, 0, context.DeadlineExceeded
 		}
+	}
+	// Without a page time the run's own end (the total, or the caller's) is not
+	// the page's: one page keeps the ceiling.
+	if timeout <= 0 {
+		draw = min(draw, maxUnlimitedDraw)
 	}
 	// Zero would be the renderer's own default (30 s), not "no limit".
 	draw = drawLimit(draw)
