@@ -57,8 +57,8 @@ github.com/go-pdfkit/pdfkit v0.20.0 h1:AvIGB6abZEqeUlzXXweplAfdtSdmHjpo7GsgEMUm6
 github.com/go-pdfkit/pdfkit v0.20.0/go.mod h1:qiVyvQ/GJ2l4qb2OpWfnA7nwaZe5WedcdJCzQRkCYlA=
 github.com/go-pdfkit/reader v0.22.1-0.20261206013643-c085dd548de3 h1:NoABQy4sQBCqiq6Y45OpCxpxxVB4Z7O82yTVYSGyOR8=
 github.com/go-pdfkit/reader v0.22.1-0.20261206013643-c085dd548de3/go.mod h1:aNiWBqKC1okVwZejagS3vgE18gc3hTw2c5VCi1LN/Sw=
-github.com/go-pdfkit/render v0.71.1-0.20261206015312-813c75fc6e98 h1:wUo0ecCtWwFTR8/y3sJ0LbfK/MaExGMo+hojYkrdHko=
-github.com/go-pdfkit/render v0.71.1-0.20261206015312-813c75fc6e98/go.mod h1:bIjLF7KkM9PfLriOkORdosoIHU5Y5hkTRYG6YDALhx8=
+github.com/go-pdfkit/render v0.71.1-0.20261206022743-d89af2ba4a95 h1:uiTUlH3WgSGYYiCmb7/2Ktb/Bp6AjkMiTvmHFARx8Fs=
+github.com/go-pdfkit/render v0.71.1-0.20261206022743-d89af2ba4a95/go.mod h1:bIjLF7KkM9PfLriOkORdosoIHU5Y5hkTRYG6YDALhx8=
 github.com/go-pdfkit/xfa v0.22.0 h1:IbdMcNYN40kataz/n+3pkz2METftMh+re/MkcY2eCbw=
 github.com/go-pdfkit/xfa v0.22.0/go.mod h1:nZzuk+EIVeUzKfwZkWhE2/fAWr4IW/bouLf5xMED+Bg=
 github.com/go-richdoc/html v0.3.0 h1:FQ5PLPxm0BCqIk1TN1cMWe8OuZ3zERlAQuy5nrrng4E=
