@@ -5,11 +5,11 @@ go 1.27.4
 require (
 	github.com/go-authn/cms v0.2.2
 	github.com/go-authn/pkcs12 v0.1.1
-	github.com/go-gfx/gfx v0.43.1
+	github.com/go-gfx/gfx v0.45.0
 	github.com/go-images/images v0.5.0
 	github.com/go-images/jpeg v0.3.0
 	github.com/go-images/ocr v0.2.0
-	github.com/go-ooxml/ooxml v0.9.0
+	github.com/go-ooxml/ooxml v0.9.1
 	github.com/go-ooxml/opc v0.2.1
 	github.com/go-opentype/fonts v0.14.0
 	github.com/go-opentype/opentype v0.27.0
@@ -41,7 +41,7 @@ require (
 	github.com/go-pdfkit/html2pdf v0.4.1 // indirect
 	github.com/go-pdfkit/pdfkit v0.20.0 // indirect
 	github.com/go-richdoc/html v0.3.0 // indirect
-	github.com/go-simd/floats v0.42.0 // indirect
+	github.com/go-simd/floats v0.44.0 // indirect
 	github.com/go-simd/highway v0.0.14 // indirect
 	github.com/go-simd/int8dot v0.1.0 // indirect
 	github.com/go-sourcemap/sourcemap v2.1.4+incompatible // indirect
