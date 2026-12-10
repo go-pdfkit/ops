@@ -359,11 +359,8 @@ func sharedFormKey(p Page, page reader.Dict, box [4]float64) string {
 // identityKey spells an object so that the same indirect reference, or the same
 // direct container, gives the same string and two different ones never do.
 func identityKey(o reader.Object) string {
-	switch v := o.(type) {
-	case reader.Dict:
+	if v, ok := o.(reader.Dict); ok {
 		return fmt.Sprintf("d%x/%d", reflect.ValueOf(v).Pointer(), len(v))
-	case reader.Array:
-		return fmt.Sprintf("a%x/%d", reflect.ValueOf(v).Pointer(), len(v))
 	}
 	return string(reader.AppendObject(nil, o))
 }
