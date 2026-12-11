@@ -5,6 +5,8 @@ import (
 	"compress/zlib"
 	"fmt"
 	"math"
+	"reflect"
+	"sync"
 
 	"github.com/go-pdfkit/reader"
 )
@@ -298,6 +300,7 @@ func (d *Doc) asForm(w *reader.Writer, p Page) reader.Ref {
 		}
 	}
 	var content []byte
+	var shared string
 	extra := reader.Dict{
 		"Type":    reader.Name("XObject"),
 		"Subtype": reader.Name("Form"),
@@ -317,10 +320,19 @@ func (d *Doc) asForm(w *reader.Writer, p Page) reader.Ref {
 		extra["Resources"] = res
 	case p.blank:
 	default:
-		content, _ = p.src.PageContent(p.number)
 		page, _ := p.src.Page(p.number)
-		extra["Resources"] = w.Copy(p.src, page.Get("Resources"))
 		box = d.sourceBox(p)
+		// ⛔ PAGES THAT SHARE ONE CONTENT STREAM SHARE ONE FORM. The key above is
+		// the page's NUMBER, so a file whose N pages all name the same stream
+		// decoded it N times and deflated it N times (35 KB of file, 9.4 GB of
+		// work under NUp). What the form is made of is the content, the resources,
+		// the boxes and the rotation, and the key says exactly those.
+		shared = sharedFormKey(p, page, box)
+		if ref, ok := d.forms[shared]; ok {
+			return ref
+		}
+		content, _ = p.src.PageContent(p.number)
+		extra["Resources"] = w.Copy(p.src, page.Get("Resources"))
 	}
 	extra["BBox"] = boxArray(box)
 	extra["Matrix"] = matrixArray(rotationMatrix(p.rotate, box))
@@ -328,7 +340,29 @@ func (d *Doc) asForm(w *reader.Writer, p Page) reader.Ref {
 	if cacheable {
 		d.forms[key] = ref
 	}
+	if shared != "" {
+		d.forms[shared] = ref
+	}
 	return ref
+}
+
+// sharedFormKey identifies a borrowed page's form by what the form is built
+// from: the source, the page's /Contents (as the file writes it), its /Resources
+// (a reference as written, a direct object by identity — an inherited one is the
+// same object on every page that inherits it), the box it is cut to and its
+// rotation.
+func sharedFormKey(p Page, page reader.Dict, box [4]float64) string {
+	return fmt.Sprintf("c|%p|%s|%s|%v|%d", p.src, reader.AppendObject(nil, page.Get("Contents")),
+		identityKey(page.Get("Resources")), box, p.rotate)
+}
+
+// identityKey spells an object so that the same indirect reference, or the same
+// direct container, gives the same string and two different ones never do.
+func identityKey(o reader.Object) string {
+	if v, ok := o.(reader.Dict); ok {
+		return fmt.Sprintf("d%x/%d", reflect.ValueOf(v).Pointer(), len(v))
+	}
+	return string(reader.AppendObject(nil, o))
 }
 
 // formKey identifies a page whose form depends on nothing but the page, so two
@@ -381,6 +415,8 @@ func boxArray(b [4]float64) reader.Array {
 	return reader.Array{reader.Real(b[0]), reader.Real(b[1]), reader.Real(b[2]), reader.Real(b[3])}
 }
 
+var zlibWriters sync.Pool
+
 // contentStream makes a stream out of content this package generated,
 // compressed, since it was decoded to get here and would otherwise go back out
 // several times its size.
@@ -393,10 +429,18 @@ func contentStream(data []byte, extra reader.Dict) *reader.Stream {
 		return &reader.Stream{Dict: d}
 	}
 	var buf bytes.Buffer
-	zw := zlib.NewWriter(&buf)
+	// A zlib writer is about two megabytes of tables, so a page of ten bytes
+	// would cost two megabytes: one is kept and reset for the next.
+	zw, _ := zlibWriters.Get().(*zlib.Writer)
+	if zw == nil {
+		zw = zlib.NewWriter(&buf)
+	} else {
+		zw.Reset(&buf)
+	}
 	// A bytes.Buffer never fails to take bytes, and Close only flushes.
 	zw.Write(data)
 	zw.Close()
+	zlibWriters.Put(zw)
 	d["Filter"] = reader.Name("FlateDecode")
 	return &reader.Stream{Dict: d, Raw: buf.Bytes()}
 }

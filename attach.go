@@ -12,6 +12,10 @@ import (
 	"github.com/go-pdfkit/reader"
 )
 
+// maxAttachmentBytes is what all the attachments of one document may weigh
+// once decoded, together.
+var maxAttachmentBytes int64 = 256 << 20
+
 // An Attachment is a file travelling inside the document.
 type Attachment struct {
 	// Name is what the document calls it.
@@ -97,7 +101,13 @@ func readAttachments(src *reader.Document) []Attachment {
 		return nil
 	}
 	var out []Attachment
-	walkNameTree(src, tree, 0, func(name string, value reader.Object) {
+	// held is what the attachments read so far weigh, against what all of them
+	// may weigh together: each is decoded and kept, so a name tree of many
+	// attachments, each under the document's limit, would otherwise hold the
+	// sum. An attachment that does not fit in what is left is not read.
+	var held int64
+	budget := maxTreeNodes
+	walkNameTree(src, tree, 0, &budget, func(name string, value reader.Object) {
 		spec, ok := reader.ToDict(resolve(src, value))
 		if !ok {
 			return
@@ -118,7 +128,7 @@ func readAttachments(src *reader.Document) []Attachment {
 			if !ok {
 				continue
 			}
-			data, filter, err := reader.DecodeStream(st, src.Get)
+			data, filter, err := decodeWithin(src, st, maxAttachmentBytes-held)
 			if err != nil {
 				continue
 			}
@@ -130,6 +140,7 @@ func readAttachments(src *reader.Document) []Attachment {
 				continue
 			}
 			a.Data, read = data, true
+			held += int64(len(data))
 			break
 		}
 		// A specification pointing at nothing that can be read is not a file.
@@ -147,14 +158,14 @@ func readAttachments(src *reader.Document) []Attachment {
 // walkNameTree visits the entries of a PDF name tree, which is a sorted map
 // spread over a tree of nodes so that a reader can find a name without reading
 // all of them.
-func walkNameTree(src *reader.Document, node reader.Dict, depth int, visit func(string, reader.Object)) {
-	if depth > 16 {
+func walkNameTree(src *reader.Document, node reader.Dict, depth int, budget *int, visit func(string, reader.Object)) {
+	if depth > 16 || !spendTree(budget) {
 		// A tree that holds itself is a tree with no leaves, and following it
 		// is a way of never coming back.
 		return
 	}
 	if arr, ok := reader.ToArray(resolve(src, node.Get("Names"))); ok {
-		for i := 0; i+1 < len(arr); i += 2 {
+		for i := 0; i+1 < len(arr) && spendTree(budget); i += 2 {
 			key, ok := reader.ToString(resolve(src, arr[i]))
 			if !ok {
 				continue
@@ -164,8 +175,11 @@ func walkNameTree(src *reader.Document, node reader.Dict, depth int, visit func(
 	}
 	if kids, ok := reader.ToArray(resolve(src, node.Get("Kids"))); ok {
 		for _, k := range kids {
+			if *budget <= 0 {
+				break
+			}
 			if kd, ok := reader.ToDict(resolve(src, k)); ok {
-				walkNameTree(src, kd, depth+1, visit)
+				walkNameTree(src, kd, depth+1, budget, visit)
 			}
 		}
 	}

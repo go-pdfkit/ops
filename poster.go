@@ -45,6 +45,9 @@ func (d *Doc) Poster(across, down int) error {
 	if across == 1 && down == 1 {
 		return nil
 	}
+	if err := gridBound(len(d.pages), across, down); err != nil {
+		return err
+	}
 	out := make([]Page, 0, len(d.pages)*across*down)
 	for _, p := range d.pages {
 		size := d.effectiveSize(p)

@@ -5,7 +5,29 @@
 
 package ops
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
+
+// MaxGridPages is the most pages Divide or Poster will make in one call.
+const MaxGridPages = 1 << 20
+
+// ErrTooManyPages is what Divide and Poster answer for a grid that would make
+// more than [MaxGridPages] pages.
+var ErrTooManyPages = errors.New("ops: the grid would make more pages than a document may be given")
+
+// gridBound refuses pages*across*down past MaxGridPages, without letting the
+// product overflow: each factor is checked against what is left.
+func gridBound(pages, across, down int) error {
+	// Each product is taken only once its factors are small enough not to
+	// overflow an int64: across and down are whatever the caller passed.
+	if pages > MaxGridPages || across > MaxGridPages || down > MaxGridPages ||
+		int64(pages)*int64(across)*int64(down) > MaxGridPages {
+		return ErrTooManyPages
+	}
+	return nil
+}
 
 // Divide cuts each page into an across×down grid of smaller pages, each the
 // size of the piece it holds.
@@ -32,6 +54,10 @@ import "fmt"
 // bleed is left, because Divide is told how many pieces to make and not what a
 // trimmer needs; every part of the page lands on one piece and one only, so
 // the pieces are exactly the page again.
+//
+// A grid that would make more than [MaxGridPages] pages in all is refused with
+// [ErrTooManyPages]: across and down are the caller's to choose, and their
+// product times the page count is what is allocated.
 func (d *Doc) Divide(across, down int) error {
 	if across < 1 || down < 1 {
 		return fmt.Errorf("ops: dividing a page %d across and %d down makes no sense", across, down)
@@ -41,6 +67,9 @@ func (d *Doc) Divide(across, down int) error {
 	}
 	if across == 1 && down == 1 {
 		return nil
+	}
+	if err := gridBound(len(d.pages), across, down); err != nil {
+		return err
 	}
 	out := make([]Page, 0, len(d.pages)*across*down)
 	for _, p := range d.pages {

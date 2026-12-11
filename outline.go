@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-pdfkit/reader"
 	"github.com/go-pdfkit/render"
@@ -129,8 +130,11 @@ func (d *Doc) outlinedPage(w *reader.Writer, p Page, src reader.Dict) ([]byte, r
 	}
 	o := d.outliners[p.src]
 	if o == nil {
+		if d.outlineEnd.at.IsZero() {
+			d.outlineEnd.at = outlineClock().Add(maxOutlineTime)
+		}
 		o = &outliner{w: w, src: p.src, ol: render.NewOutliner(p.src), forms: map[int]reader.Ref{},
-			type3: map[type3Key]reader.Ref{}, pages: map[outPageKey]pageOut{}}
+			type3: map[type3Key]reader.Ref{}, pages: map[outPageKey]pageOut{}, end: &d.outlineEnd}
 		d.outliners[p.src] = o
 	}
 	d.outlineSkipped += o.annotationsWithText(src)
@@ -177,7 +181,23 @@ type outliner struct {
 
 	// The write in progress, against the bounds.
 	glyphs, read, wrote int
+	// end is the time the write's outlining must be over by, shared by every
+	// outliner of the write.
+	end *outlineTime
 }
+
+// An outlineTime is a point in time, in a type of its own so that the zero
+// value means "not yet set" for the write that owns it.
+type outlineTime struct{ at time.Time }
+
+// maxOutlineTime is how long the outlining of one write may take, all pages and
+// all source documents together: the work bounds below cap what is produced, and
+// this caps the time a page of slow fonts may take to produce it. A variable
+// so that a test can lower it.
+var maxOutlineTime = 30 * time.Minute
+
+// outlineClock is the time source of maxOutlineTime; a test replaces it.
+var outlineClock = time.Now
 
 // A type3Key is a glyph of a font that is an object (font >= 0) or a direct
 // dictionary (dict, the identity of the map the document holds it in).
@@ -206,10 +226,24 @@ func (o *outliner) charge(n int) error {
 	if traceCharge != nil {
 		traceCharge(n)
 	}
+	if outlineClock().After(o.end.at) {
+		return fmt.Errorf("%w: took longer than %v", ErrOutlineTooLarge, maxOutlineTime)
+	}
 	if o.wrote += n; o.wrote > maxOutlineBytes {
 		return fmt.Errorf("%w: more than %d bytes of paths", ErrOutlineTooLarge, maxOutlineBytes)
 	}
 	return nil
+}
+
+// decode reads a stream's content, refusing in flight to produce more than the
+// document's outlining has left to read: the bound is checked as the bytes are
+// made, not once they are held (rewrite counts them again when it takes them).
+func (o *outliner) decode(s *reader.Stream) ([]byte, error) {
+	data, _, err := decodeWithin(o.src, s, int64(maxOutlineBytes-o.read))
+	if errors.Is(err, reader.ErrOverBudget) {
+		return nil, fmt.Errorf("%w: more than %d bytes of content", ErrOutlineTooLarge, maxOutlineBytes)
+	}
+	return data, err
 }
 
 // objCost is what a resource object built or copied directly costs: a node
@@ -462,7 +496,7 @@ func (o *outliner) member(entry reader.Object, subtype reader.Name, parent reade
 	if isRef {
 		o.forms[ref.Num] = out
 	}
-	data, _, err := o.src.DecodeStream(s)
+	data, err := o.decode(s)
 	if err != nil {
 		return nil, fmt.Errorf("ops: a form whose text was to be outlined could not be read: %w", err)
 	}
@@ -1196,7 +1230,7 @@ func (o *outliner) type3Form(f *render.GlyphFont, proc *reader.Stream, key type3
 	if kept {
 		o.type3[key] = out
 	}
-	data, _, err := o.src.DecodeStream(proc)
+	data, err := o.decode(proc)
 	if err != nil {
 		return reader.Ref{}, fmt.Errorf("ops: a Type 3 glyph whose text was to be outlined could not be read: %w", err)
 	}

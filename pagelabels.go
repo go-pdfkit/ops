@@ -192,12 +192,14 @@ func sourceLabels(src *reader.Document) []string {
 	// does not get past Open. Indexing a nil Dict is nothing, which is the
 	// answer.
 	catalog, _ := src.Catalog()
-	nums := numberTree(src, catalog["PageLabels"], 0)
+	budget := maxTreeNodes
+	nums := numberTree(src, catalog["PageLabels"], 0, &budget)
 	if len(nums) == 0 {
 		return nil
 	}
 	count := src.PageCount()
 	out := make([]string, count)
+	work := labelWorkLimit
 	// The runs are in key order: each one labels from its own key until the
 	// next, so the ends have to be known before the labels can be written.
 	for i, run := range nums {
@@ -207,16 +209,39 @@ func sourceLabels(src *reader.Document) []string {
 		}
 		style := LabelStyle(run.style)
 		at := run.start
-		for p := run.at; p < end && p < count; p++ {
-			if p < 0 {
-				continue
+		// ⛔ A negative key starts at page zero by ARITHMETIC: counting up to it
+		// one step at a time cost a step per unit of the key (2^31 of them from
+		// a 30-byte file). The label of page zero is still run.start.
+		for p := max(run.at, 0); p < end && p < count; p++ {
+			label := run.prefix + style.format(at)
+			// ⛔ WHAT IS WRITTEN IS CHARGED. A run relabels its pages from its
+			// own key, so runs that go backwards relabel the same pages again
+			// (runs x pages), and a /P prefix is copied into every label (pages
+			// x prefix: 244 KB of file, 210 MB). One budget for the whole
+			// document, counting at least one unit per label, ends both: past
+			// it the document has no labels, the answer for one that cannot be
+			// read.
+			work -= len(label) + 1
+			if work < 0 {
+				return nil
 			}
-			out[p] = run.prefix + style.format(at)
+			out[p] = label
 			at++
 		}
 	}
 	return out
 }
+
+// maxLabelNumber is the longest number a page label can end in, in bytes.
+const maxLabelNumber = 32
+
+// maxLabelWork is how much label text, plus one unit per label written, one
+// document's /PageLabels may produce.
+const maxLabelWork = 1 << 22
+
+// labelWorkLimit is the bound in force. It is a variable only so that the
+// resource oracle can take the charge away and see itself go red.
+var labelWorkLimit = maxLabelWork
 
 // A labelRun is one entry of a /PageLabels tree: where it starts and how it
 // numbers from there.
@@ -233,9 +258,13 @@ type labelRun struct {
 // ⛔ depth is bounded. A number tree is a tree of /Kids, and a file can point
 // one of them back at its parent — a loop that a reader following /Kids
 // follows for ever.
-func numberTree(src *reader.Document, node reader.Object, depth int) []labelRun {
+//
+// ⛔ VISITS are bounded too, by one budget shared by the whole walk: a depth
+// bound alone lets a node name the next one four times and costs 4^32 visits
+// (780 bytes of file, 1.26 GB measured). The same budget counts the runs kept.
+func numberTree(src *reader.Document, node reader.Object, depth int, budget *int) []labelRun {
 	const maxTreeDepth = 32
-	if depth > maxTreeDepth {
+	if depth > maxTreeDepth || !spendTree(budget) {
 		return nil
 	}
 	dict, ok := follow(src, node).(reader.Dict)
@@ -246,6 +275,9 @@ func numberTree(src *reader.Document, node reader.Object, depth int) []labelRun 
 	if nums, ok := follow(src, dict["Nums"]).(reader.Array); ok {
 		// Nums is a flat array of alternating key and value.
 		for i := 0; i+1 < len(nums); i += 2 {
+			if !spendTree(budget) {
+				break
+			}
 			key, ok := follow(src, nums[i]).(reader.Integer)
 			if !ok {
 				continue
@@ -259,6 +291,15 @@ func numberTree(src *reader.Document, node reader.Object, depth int) []labelRun 
 				run.style = string(s)
 			}
 			if p, ok := follow(src, value["P"]).(reader.String); ok {
+				// ⛔ A prefix is copied once per run, and runs may all name one
+				// shared string: it is charged to the walk's budget, one unit
+				// per 16 bytes, so the copies are bounded in total.
+				cost := len(p) / 16
+				if *budget < cost {
+					*budget = 0
+					break
+				}
+				*budget -= cost
 				run.prefix = string(p)
 			}
 			if st, ok := follow(src, value["St"]).(reader.Integer); ok && st >= 1 {
@@ -269,7 +310,10 @@ func numberTree(src *reader.Document, node reader.Object, depth int) []labelRun 
 	}
 	if kids, ok := follow(src, dict["Kids"]).(reader.Array); ok {
 		for _, kid := range kids {
-			out = append(out, numberTree(src, kid, depth+1)...)
+			if *budget <= 0 {
+				break
+			}
+			out = append(out, numberTree(src, kid, depth+1, budget)...)
 		}
 	}
 	return out
@@ -350,7 +394,9 @@ func runAt(labels []string, i int) (style LabelStyle, prefix string, start, run 
 		}
 		length := 1
 		for j := i + 1; j < len(labels); j++ {
-			if labels[j] != p+s.format(n+length) {
+			// The prefix is compared where it lies, not rebuilt: p+format was a
+			// copy of the whole prefix for every page of the run.
+			if !strings.HasPrefix(labels[j], p) || labels[j][len(p):] != s.format(n+length) {
 				break
 			}
 			length++
@@ -396,7 +442,13 @@ func (s LabelStyle) format(n int) string {
 func (s LabelStyle) parse(label string) (prefix string, n int, ok bool) {
 	// The number is at the END, so the prefix is everything before the
 	// longest suffix this style can read.
-	for i := 0; i < len(label); i++ {
+	//
+	// ⛔ Only the last maxLabelNumber bytes are tried. Every suffix of a long
+	// label was read in full (length squared per page: 4 pages of 20 KB made
+	// Bytes() take minutes), and no number a page can have is that long: a
+	// decimal has 19 digits at most, a roman numeral 15, and letters repeat
+	// once per 26 pages. A longer label is written as a literal prefix.
+	for i := max(0, len(label)-maxLabelNumber); i < len(label); i++ {
 		if v, ok := s.value(label[i:]); ok {
 			return label[:i], v, true
 		}
@@ -500,6 +552,10 @@ func fromRoman(text string) (int, bool) {
 	return n, true
 }
 
+// maxLetterNumber is the largest number written in letters: 26*256 is a label
+// of 256 letters at most.
+const maxLetterNumber = 26 * 256
+
 // letters writes a number as a page label's letters: A..Z, then AA..ZZ.
 //
 // ⛔ This is NOT a spreadsheet column. ISO 32000-1 table 159 says the letters
@@ -509,6 +565,12 @@ func fromRoman(text string) (int, bool) {
 func letters(n int) string {
 	if n < 1 {
 		return ""
+	}
+	// ⛔ Bounded: the label has (n-1)/26+1 letters, so a /St of 26 million cost a
+	// megabyte PER PAGE. Past the bound it is written in decimal, as roman does,
+	// and the label stays short whatever the file asks for.
+	if n > maxLetterNumber {
+		return fmt.Sprint(n)
 	}
 	round := (n-1)/26 + 1
 	letter := byte('A' + (n-1)%26)
@@ -531,7 +593,8 @@ func fromLetters(text string) (int, bool) {
 	// for every text that reaches this line, which made `if letters(n) !=
 	// text` dead code that no test could reach. The canonicity is proved by
 	// the loop, not by writing the answer out again.
-	return (len(text)-1)*26 + int(text[0]-'A') + 1, true
+	n := (len(text)-1)*26 + int(text[0]-'A') + 1
+	return n, n <= maxLetterNumber
 }
 
 // follow resolves a reference and hands back nothing when it cannot.

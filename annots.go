@@ -167,10 +167,27 @@ func (d *Doc) annotsOf(p Page, src reader.Dict) (reader.Array, bool) {
 	return list, ok && len(list) > 0
 }
 
+// annotEntryCost is what one entry of a copied annotation is charged, and
+// annotBaseCost what the annotation itself is: its dictionary, its new number
+// and its place in the list of annotations kept (measured at about 450 bytes
+// for an annotation of one entry).
+const (
+	annotEntryCost = 96
+	annotBaseCost  = 384
+)
+
+// annotCharged is false only in the test that shows the charge is what holds.
+var annotCharged = true
+
 // copyAnnot copies one annotation, or reports nil when it should not survive.
 func (d *Doc) copyAnnot(w *reader.Writer, p Page, annot reader.Dict, where destinations) reader.Dict {
 	subtype, _ := reader.ToName(annot.Get("Subtype"))
 	if d.sanitize && dangerousAnnots[subtype] {
+		return nil
+	}
+	// ⛔ Charged BEFORE the dictionary is built: a /Annots array shared by many
+	// pages is walked once per page, and every walk makes its own copies.
+	if annotCharged && !w.Spend(annotBaseCost+annotEntryCost*int64(len(annot))) {
 		return nil
 	}
 	out := reader.Dict{}
@@ -306,7 +323,8 @@ func lookupNamedDestination(src *reader.Document, name string) (reader.Object, b
 	// The modern place: /Names /Dests, a name tree.
 	if names, ok := src.GetDict(cat, "Names"); ok {
 		if tree, ok := src.GetDict(names, "Dests"); ok {
-			if o, ok := searchNameTree(src, tree, name, 0); ok {
+			budget := maxTreeNodes
+			if o, ok := searchNameTree(src, tree, name, 0, &budget); ok {
 				return o, true
 			}
 		}
@@ -324,12 +342,12 @@ func lookupNamedDestination(src *reader.Document, name string) (reader.Object, b
 const maxNameTreeDepth = 32
 
 // searchNameTree walks a name tree looking for one key.
-func searchNameTree(src *reader.Document, node reader.Dict, name string, depth int) (reader.Object, bool) {
-	if depth > maxNameTreeDepth {
+func searchNameTree(src *reader.Document, node reader.Dict, name string, depth int, budget *int) (reader.Object, bool) {
+	if depth > maxNameTreeDepth || !spendTree(budget) {
 		return nil, false
 	}
 	if arr, ok := resolveArray(src, node.Get("Names")); ok {
-		for i := 0; i+1 < len(arr); i += 2 {
+		for i := 0; i+1 < len(arr) && spendTree(budget); i += 2 {
 			key, ok := reader.ToString(resolve(src, arr[i]))
 			if !ok || string(key) != name {
 				continue
@@ -342,11 +360,14 @@ func searchNameTree(src *reader.Document, node reader.Dict, name string, depth i
 		return nil, false
 	}
 	for _, kid := range kids {
+		if *budget <= 0 {
+			break
+		}
 		child, ok := resolveDict(src, kid)
 		if !ok {
 			continue
 		}
-		if o, ok := searchNameTree(src, child, name, depth+1); ok {
+		if o, ok := searchNameTree(src, child, name, depth+1, budget); ok {
 			return o, true
 		}
 	}

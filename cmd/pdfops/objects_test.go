@@ -268,12 +268,19 @@ func TestNestingDeeperThanTheLimit(t *testing.T) {
 	for i := 0; i < maxGraphDepth+10; i++ {
 		deep = reader.Array{deep}
 	}
-	g := graphOf(t, documentFixture(t, reader.Dict{"Deep": deep}))
-	// It terminated, said so, and the rest of the document is still there.
-	out, _ := json.Marshal(g)
-	if !strings.Contains(string(out), "deeper than") {
+	// The parser now refuses nesting past its own cap (256, the walker's), so
+	// no file reaches the walker's guard; a value built in memory does.
+	w := &graphWriter{
+		get:     func(reader.Ref) (reader.Object, error) { return reader.Null{}, nil },
+		objects: map[string]any{},
+		unread:  []string{},
+	}
+	got, _ := json.Marshal(w.value(deep, 0))
+	if !strings.Contains(string(got), "deeper than") {
 		t.Errorf("it did not say where it stopped")
 	}
+	// A file that deep is read without a crash and the rest of it is kept.
+	g := graphOf(t, documentFixture(t, reader.Dict{"Deep": deep}))
 	if g.Pages != 2 {
 		t.Errorf("the rest of the document was lost: %d pages", g.Pages)
 	}
