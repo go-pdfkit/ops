@@ -98,6 +98,9 @@ type Doc struct {
 	// a cache outliving the write would hand the next one numbers that mean
 	// nothing there.
 	forms map[string]reader.Ref
+	// packs holds a borrowed page's content once decoded and deflated, by the
+	// stream it came from, so forms that differ only in their boxes share it.
+	packs map[string]*reader.Stream
 
 	// outliners are the text-to-paths converters of the write in progress, one
 	// per source document, and outlineRes the resources the page being built

@@ -46,7 +46,8 @@ func (d *Doc) Bytes() ([]byte, error) {
 	}
 	d.setBudget(w)
 	d.forms = map[string]reader.Ref{}
-	defer func() { d.forms = nil }()
+	d.packs = map[string]*reader.Stream{}
+	defer func() { d.forms, d.packs = nil, nil }()
 	var gerr error
 	d.glyphless, gerr = newGlyphless(d.pages)
 	defer func() { d.glyphless = nil }()

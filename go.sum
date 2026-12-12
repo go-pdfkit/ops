@@ -55,8 +55,8 @@ github.com/go-pdfkit/pdffont v0.4.1-0.20261210211141-093a812d0418 h1:x0vcKgIRIf7
 github.com/go-pdfkit/pdffont v0.4.1-0.20261210211141-093a812d0418/go.mod h1:0I3v/rJH5jiVILxx0vVWHIHpTwn7YoFYLtGDt8zxcLs=
 github.com/go-pdfkit/pdfkit v0.20.0 h1:AvIGB6abZEqeUlzXXweplAfdtSdmHjpo7GsgEMUm6wg=
 github.com/go-pdfkit/pdfkit v0.20.0/go.mod h1:qiVyvQ/GJ2l4qb2OpWfnA7nwaZe5WedcdJCzQRkCYlA=
-github.com/go-pdfkit/reader v0.22.1-0.20261206093609-1f1dfc05bea5 h1:vCOVF7yVISi+XrdnxvULqap5KWOnTg65BOGoVQNle2s=
-github.com/go-pdfkit/reader v0.22.1-0.20261206093609-1f1dfc05bea5/go.mod h1:aNiWBqKC1okVwZejagS3vgE18gc3hTw2c5VCi1LN/Sw=
+github.com/go-pdfkit/reader v0.22.1-0.20261212230217-c6cf4f11b94f h1:xiKXAfAs0iJkMy8y5YPEZlzv7aFmdR2BxLAVWH7ScfQ=
+github.com/go-pdfkit/reader v0.22.1-0.20261212230217-c6cf4f11b94f/go.mod h1:aNiWBqKC1okVwZejagS3vgE18gc3hTw2c5VCi1LN/Sw=
 github.com/go-pdfkit/render v0.71.1-0.20261210212818-ba85f3324bab h1:wa/vV6xRvuObrESGl+ES/gzSXguE5KS1GduOYMB0c8c=
 github.com/go-pdfkit/render v0.71.1-0.20261210212818-ba85f3324bab/go.mod h1:I+mwhvem3OWXF7b847NfdU+/i8lta713DCviev/iAFU=
 github.com/go-pdfkit/xfa v0.22.0 h1:IbdMcNYN40kataz/n+3pkz2METftMh+re/MkcY2eCbw=

@@ -81,7 +81,12 @@ func (d *Doc) copyAnnots(w *reader.Writer, p Page, src reader.Dict, where destin
 	if !ok {
 		return nil
 	}
-	out := make(reader.Array, 0, len(list))
+	// ⛔ The array is not sized by the list: a list of five hundred shared by
+	// sixty thousand pages was five hundred slots on every page, refused or
+	// not, and that was half a gigabyte before the write reported it. Once the
+	// write has run out of budget copyAnnot's own charge refuses every entry,
+	// so nothing is made and the array stays empty.
+	var out reader.Array
 	for _, e := range list {
 		annot, ok := resolveDict(p.src, e)
 		if !ok {

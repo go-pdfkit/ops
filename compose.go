@@ -7,6 +7,7 @@ import (
 	"math"
 	"reflect"
 	"sync"
+	"sync/atomic"
 
 	"github.com/go-pdfkit/reader"
 )
@@ -301,6 +302,7 @@ func (d *Doc) asForm(w *reader.Writer, p Page) reader.Ref {
 	}
 	var content []byte
 	var shared string
+	var packed *reader.Stream
 	extra := reader.Dict{
 		"Type":    reader.Name("XObject"),
 		"Subtype": reader.Name("Form"),
@@ -331,12 +333,39 @@ func (d *Doc) asForm(w *reader.Writer, p Page) reader.Ref {
 		if ref, ok := d.forms[shared]; ok {
 			return ref
 		}
-		content, _ = p.src.PageContent(p.number)
+		// ⛔ THE CONTENT IS PACKED ONCE PER STREAM, not once per form. The key
+		// above names the boxes and the resources too, so a file whose pages
+		// share one stream but each carry a MediaBox of their own (or a
+		// /Resources of their own) gets one form each, and each form decoded the
+		// stream and deflated it again: 43 KB of file, 55 MB of work. The forms
+		// differ in their dictionaries; the bytes are the same, so they are
+		// decoded and compressed once and every form points at that.
+		packKey := fmt.Sprintf("p|%p|%s", p.src, reader.AppendObject(nil, page.Get("Contents")))
+		pack, ok := d.packs[packKey]
+		if !ok {
+			packsMade.Add(1)
+			content, _ = p.src.PageContent(p.number)
+			pack = contentStream(content, nil)
+			d.packs[packKey] = pack
+		}
+		packed = pack
 		extra["Resources"] = w.Copy(p.src, page.Get("Resources"))
 	}
 	extra["BBox"] = boxArray(box)
 	extra["Matrix"] = matrixArray(rotationMatrix(p.rotate, box))
-	ref := w.Add(contentStream(content, extra))
+	var st *reader.Stream
+	if packed != nil {
+		st = &reader.Stream{Dict: reader.Dict{}, Raw: packed.Raw}
+		for k, v := range packed.Dict {
+			st.Dict[k] = v
+		}
+		for k, v := range extra {
+			st.Dict[k] = v
+		}
+	} else {
+		st = contentStream(content, extra)
+	}
+	ref := w.Add(st)
 	if cacheable {
 		d.forms[key] = ref
 	}
@@ -345,6 +374,10 @@ func (d *Doc) asForm(w *reader.Writer, p Page) reader.Ref {
 	}
 	return ref
 }
+
+// packsMade counts the content streams decoded and compressed for a form: a test
+// reads it to tell one pack per distinct stream from one per form.
+var packsMade atomic.Int64
 
 // sharedFormKey identifies a borrowed page's form by what the form is built
 // from: the source, the page's /Contents (as the file writes it), its /Resources

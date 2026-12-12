@@ -474,6 +474,12 @@ func (d *Doc) rewrittenContent(p Page) (out []byte, rewritten bool, err error) {
 		content, _ = redactContent(content, spans)
 	}
 	if cerr != nil {
+		if errors.Is(cerr, reader.ErrOverBudget) {
+			// ⛔ A page left as it was is a lost colour; a document whose content
+			// passed what its file may deliver is a refusal, or every page after
+			// it would be tried again at the cost of its decode.
+			return nil, false, fmt.Errorf("ops: page %d was to be recoloured and the document's content passed its budget: %w", p.number, cerr)
+		}
 		return nil, false, nil // a recolouring alone: leave the page as it was
 	}
 	if p.recolour != nil {
