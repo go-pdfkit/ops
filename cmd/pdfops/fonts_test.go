@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -13,6 +15,39 @@ import (
 
 	"github.com/go-pdfkit/reader"
 )
+
+// TestFontsSubsetTag comes first in the file on purpose: the tests below run
+// names of six bytes ("[none]") through it, and if its length guard were gone
+// they would crash the binary before this assertion could say why.
+func TestFontsSubsetTag(t *testing.T) {
+	for n, want := range map[string]bool{
+		"ABCDEF+X": true, "abcdef+X": false, "ABCDEf+X": false,
+		"ABC@EF+X": false, "ABC[EF+X": false, "ABCDEF-X": false, "ABCDEF": false, "": false,
+	} {
+		noPanic(t, fmt.Sprintf("hasSubsetTag(%q)", n), func() {
+			if got := hasSubsetTag(n); got != want {
+				t.Errorf("hasSubsetTag(%q) = %t, want %t", n, got, want)
+			}
+		})
+	}
+}
+
+// TestFontsOfAnUnreadableFile is second for the same reason: the command
+// tests below give the tool files that do not read.
+func TestFontsOfAnUnreadableFile(t *testing.T) {
+	c := &context{out: io.Discard, errOut: io.Discard}
+	for name, path := range map[string]string{
+		"missing": filepath.Join(t.TempDir(), "absent.pdf"),
+		"garbage": writeFontsTemp(t, "garbage.pdf", []byte("not a pdf")),
+	} {
+		noPanic(t, name, func() {
+			fonts, pages, err := c.fontsOf(path, 1, 0)
+			if err == nil || fonts != nil || pages != 0 {
+				t.Errorf("%s: fontsOf = %v, %d, %v; want an error and nothing else", name, fonts, pages, err)
+			}
+		})
+	}
+}
 
 // rawPDF writes a PDF from numbered object bodies (object i+1 is objs[i]),
 // with a correct cross-reference table: both our parser and poppler's accept
@@ -350,6 +385,188 @@ func TestFontsBoundsRefuse(t *testing.T) {
 	if w.err == nil {
 		t.Error("the step budget is not enforced")
 	}
+}
+
+// TestFontsBadOptionsOnARealFile gives the option errors a file that reads,
+// so the refusal can only come from the options themselves.
+func TestFontsBadOptionsOnARealFile(t *testing.T) {
+	path := writeFontsTemp(t, "fx.pdf", fontsFixture())
+	for _, args := range [][]string{{"fonts", "-nope", path}, {"fonts", "-json", "-set", path}} {
+		code, out, _ := exec(args...)
+		if code != 1 || out != "" {
+			t.Errorf("%v: exit %d, stdout %q; want exit 1 and nothing written", args, code, out)
+		}
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+func TestFontsJSONWriteFailureIsAnError(t *testing.T) {
+	path := writeFontsTemp(t, "fx.pdf", fontsFixture())
+	c := &context{out: failingWriter{}, errOut: io.Discard}
+	if err := runFonts(c, []string{"-json", path}); err == nil {
+		t.Error("a JSON answer that could not be written is reported as success")
+	}
+}
+
+// walkerOf opens a document built from numbered objects and a walker over it.
+func walkerOf(t *testing.T, objs ...string) *fontWalker {
+	t.Helper()
+	doc, err := reader.Open(rawPDF(objs...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &fontWalker{doc: doc, byRef: map[reader.Ref]*fontEntry{}, inline: map[string]*fontEntry{}, seen: map[reader.Ref]bool{}, page: 1}
+}
+
+// listedNames is the Name column of every font the pages of a document use.
+func listedNames(t *testing.T, objs ...string) []string {
+	t.Helper()
+	doc, err := reader.Open(rawPDF(objs...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fonts, err := walkFonts(doc, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, f := range fonts {
+		names = append(names, f.Name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+var fontsTree = []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"}
+
+func TestFontsObjIsNullWhenUnresolvable(t *testing.T) {
+	// Object 4 is a reference to itself: Resolve gives up with an error.
+	w := walkerOf(t, append(append([]string{}, fontsTree...), "<< /Type /Page /Parent 2 0 R >>", "4 0 R")...)
+	for _, o := range []reader.Object{nil, reader.Ref{Num: 4}, reader.Ref{Num: 999}} {
+		if got := w.obj(o); got != (reader.Null{}) {
+			t.Errorf("obj(%v) = %#v, want Null", o, got)
+		}
+	}
+}
+
+func TestFontsSortedKeysOrder(t *testing.T) {
+	d := reader.Dict{
+		"z": reader.Name("direct"),
+		"a": reader.Ref{Num: 9},
+		"b": reader.Ref{Num: 2},
+		"c": reader.Ref{Num: 0},
+		"y": reader.Name("direct"),
+		"x": reader.Name("direct"),
+	}
+	got := fmt.Sprint(sortedKeys(d))
+	if want := "[x y z c b a]"; got != want {
+		t.Errorf("sortedKeys = %s, want %s: direct entries first, then by object number, ties by key", got, want)
+	}
+}
+
+// formChain is a page drawing a chain of n forms, the last of which uses the
+// font /Bottom: its resources are n levels below the page's.
+func formChain(n int) []string {
+	objs := append(append([]string{}, fontsTree...), "<< /Type /Page /Parent 2 0 R /Resources << /XObject << /A 4 0 R >> >> >>")
+	for i := 0; i < n-1; i++ {
+		objs = append(objs, streamObj(fmt.Sprintf("/Subtype /Form /Resources << /XObject << /A %d 0 R >> >>", 5+i), ""))
+	}
+	objs = append(objs, streamObj(fmt.Sprintf("/Subtype /Form /Resources << /Font << /F %d 0 R >> >>", 4+n), ""))
+	return append(objs, "<< /Type /Font /Subtype /Type1 /BaseFont /Bottom >>")
+}
+
+func TestFontsDepthBound(t *testing.T) {
+	if got := listedNames(t, formChain(maxFontDepth)...); fmt.Sprint(got) != "[Bottom]" {
+		t.Errorf("a font %d forms down is not listed: %v", maxFontDepth, got)
+	}
+	if got := listedNames(t, formChain(maxFontDepth+1)...); len(got) != 0 {
+		t.Errorf("a font %d forms down, past the bound, is listed: %v", maxFontDepth+1, got)
+	}
+}
+
+// Two Type 3 fonts written in place are two objects nothing can share: each
+// one's resources are walked.
+func TestFontsInlineType3FontsAreEachEntered(t *testing.T) {
+	t3 := func(name, inner string) string {
+		return "<< /Type /Font /Subtype /Type3 /Name /" + name + " /FontBBox [0 0 1 1] /FontMatrix [1 0 0 1 0 0] /CharProcs << >> /Resources << /Font << /X " + inner + " >> >> >>"
+	}
+	got := listedNames(t, append(append([]string{}, fontsTree...),
+		"<< /Type /Page /Parent 2 0 R /Resources << /Font << /A "+t3("Ta", "4 0 R")+" /B "+t3("Tb", "5 0 R")+" >> >> >>",
+		"<< /Type /Font /Subtype /Type1 /BaseFont /InA >>",
+		"<< /Type /Font /Subtype /Type1 /BaseFont /InB >>")...)
+	if want := "[InA InB Ta Tb]"; fmt.Sprint(got) != want {
+		t.Errorf("listed %v, want %s", got, want)
+	}
+}
+
+func TestFontsAnnotationAppearances(t *testing.T) {
+	got := listedNames(t, append(append([]string{}, fontsTree...),
+		"<< /Type /Page /Parent 2 0 R /Annots [<< /AP << /N 4 0 R >> >> << /AP << /N << /On 5 0 R /Off 5 0 R >> >> >> 6 0 R] >>",
+		streamObj("/Subtype /Form /Resources << /Font << /F 7 0 R >> >>", ""),
+		streamObj("/Subtype /Form /Resources << /Font << /F 8 0 R >> >>", ""),
+		"<< /AP 3 >>",
+		"<< /Type /Font /Subtype /Type1 /BaseFont /AnnN >>",
+		"<< /Type /Font /Subtype /Type1 /BaseFont /AnnState >>")...)
+	if want := "[AnnN AnnState]"; fmt.Sprint(got) != want {
+		t.Errorf("listed %v, want %s", got, want)
+	}
+	if got := listedNames(t, append(append([]string{}, fontsTree...), "<< /Type /Page /Parent 2 0 R /Annots 7 >>")...); len(got) != 0 {
+		t.Errorf("an /Annots that is not an array lists %v", got)
+	}
+}
+
+func TestFontsUnresolvableFontIsNotARow(t *testing.T) {
+	got := listedNames(t, append(append([]string{}, fontsTree...),
+		"<< /Type /Page /Parent 2 0 R /Resources << /Font << /F 99 0 R /G /NotADict >> >> >>")...)
+	if len(got) != 0 {
+		t.Errorf("a font that resolves to no dictionary is listed: %v", got)
+	}
+}
+
+func TestFontsWalkerStopsAtItsError(t *testing.T) {
+	objs := append(append([]string{}, fontsTree...), "<< /Type /Page /Parent 2 0 R >>", "<< /Type /Font /Subtype /Type1 /BaseFont /X >>")
+
+	w := walkerOf(t, objs...)
+	w.resources(nil, 0)
+	if w.steps != 0 {
+		t.Errorf("a missing resource dictionary cost %d steps of the budget", w.steps)
+	}
+
+	w = walkerOf(t, objs...)
+	w.err = errors.New("earlier")
+	w.resources(reader.Dict{"Font": reader.Dict{"F": reader.Ref{Num: 4}}}, 0)
+	w.font(reader.Ref{Num: 4}, 0)
+	if w.steps != 0 || len(w.rows) != 0 {
+		t.Errorf("after an error the walk went on: %d steps, %d rows", w.steps, len(w.rows))
+	}
+
+	w = walkerOf(t, append(objs, streamObj("/Subtype /Form /Resources << >>", ""))...)
+	w.err = errors.New("earlier")
+	w.annotations(reader.Dict{"Annots": reader.Array{reader.Dict{"AP": reader.Dict{"N": reader.Ref{Num: 5}}}}})
+	if len(w.seen) != 0 {
+		t.Errorf("after an error the annotations were still entered: %v", w.seen)
+	}
+
+	w = walkerOf(t, objs...)
+	w.rows = make([]*fontEntry, maxFontRows)
+	w.font(reader.Ref{Num: 4}, 0)
+	if w.err == nil || len(w.rows) != maxFontRows {
+		t.Errorf("the row bound is not enforced: err %v, %d rows", w.err, len(w.rows))
+	}
+}
+
+// noPanic runs f and turns a panic into a failed assertion naming what.
+func noPanic(t *testing.T, what string, f func()) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("%s panicked: %v", what, r)
+		}
+	}()
+	f()
 }
 
 func FuzzFonts(f *testing.F) {

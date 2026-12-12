@@ -230,11 +230,10 @@ func walkFonts(doc *reader.Document, first, last int) ([]fontEntry, error) {
 
 // obj resolves an entry to a direct object; whatever cannot be resolved is Null.
 func (w *fontWalker) obj(o reader.Object) reader.Object {
-	if o == nil {
-		return reader.Null{}
-	}
+	// Resolve answers Null itself for a nil object, an absent entry and a
+	// reference to nothing, and a non-nil object whenever it answers no error.
 	r, err := w.doc.Resolve(o)
-	if err != nil || r == nil {
+	if err != nil {
 		return reader.Null{}
 	}
 	return r
@@ -334,10 +333,8 @@ func (w *fontWalker) enter(o reader.Object) bool {
 
 // annotations follows the appearance streams of a page's annotations.
 func (w *fontWalker) annotations(pg reader.Dict) {
-	annots, ok := w.obj(pg.Get("Annots")).(reader.Array)
-	if !ok {
-		return
-	}
+	// Anything but an array ranges as nothing.
+	annots, _ := w.obj(pg.Get("Annots")).(reader.Array)
 	for _, a := range annots {
 		if w.err != nil {
 			return
