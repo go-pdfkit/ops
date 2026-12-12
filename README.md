@@ -75,6 +75,9 @@ pdfops markdown -json report.pdf > report-for-indexing.json
 pdfops word report.pdf report.docx
 pdfops excel accounts.pdf accounts.xlsx
 pdfops objects broken.pdf | jq .
+pdfops fonts paper.pdf
+pdfops fonts -json -f 2 -l 5 paper.pdf
+pdfops fonts -set papers/
 pdfops images paper.pdf pictures/
 pdfops links report.pdf
 pdfops links -pages 1-3 report.pdf
@@ -620,6 +623,33 @@ A name keeps its slash (`"/Catalog"`) and a string is wrapped
 to be told apart and a PDF string may be exactly `/Catalog`. A reference that
 could not be read is **named** in `unread` rather than dropped: "the graph,
 and these edges lead nowhere" is what somebody debugging a damaged file needs.
+
+`fonts` lists the fonts the pages use, in the table poppler's `pdffonts`
+prints: name (subset tag included), type, encoding, `emb`, `sub`, `uni` and
+the object number and generation. `-f` and `-l` bound the pages.
+
+```sh
+pdfops fonts paper.pdf
+pdfops fonts -json paper.pdf     # adds the pages each font is used on
+pdfops fonts -set papers/        # one line per file: name, P<pages>, font names
+```
+
+⛔ **`pdffonts` is the oracle**: the test compares our rows with its rows, on a
+fixture and on every file of `testdata`, and says it was skipped, not passed,
+where poppler is not installed. `PDFOPS_FONTS_ORACLE` names more files.
+
+A font is looked for in each page's resources, in the form XObjects, patterns,
+annotation appearances and `ExtGState` fonts they reach, each visited once, and
+in the resources of a Type 3 font. ⛔ **That last one is where we differ from
+`pdffonts`**, which does not look inside a Type 3 font. A font no page reaches
+is not listed, as with `pdffonts`. A font written in place in a resource
+dictionary shows `[none]` for its object. The walk is bounded (depth, steps and
+rows), so a hostile file ends in an error or a short list, never a loop.
+
+`-set` is one line per file, `<name without .pdf>`, `P<pages>`, then the sorted
+font names with the subset tag removed, separated by tabs. A directory argument
+stands for the `*.pdf` it holds, sorted. A file that cannot be read gives
+`ERR <reason>` on its line and a non-zero exit at the end.
 
 `textcolour` paints the text one colour and leaves the rest of the page alone.
 
