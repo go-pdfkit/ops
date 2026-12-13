@@ -47,8 +47,8 @@ func TestFontsASharedAnnotationArrayIsWalkedOnce(t *testing.T) {
 	}{{"stream", 2000, 20000, 0}, {"states", 100, 2000, 20000}} {
 		rows, err, alloc, took := measuredWalk(t, annotsPDF(c.pages, c.annots, c.nstates, c.kind))
 		t.Logf("%s: rows=%d err=%v allocated=%d MiB took=%v", c.kind, len(rows), err, alloc>>20, took)
-		if alloc > 64<<20 || took > 3*time.Second {
-			t.Errorf("%s: %d MiB, %v: the annotation walk is not bounded", c.kind, alloc>>20, took)
+		if err != nil || alloc > 64<<20 || took > 3*time.Second {
+			t.Errorf("%s: err=%v, %d MiB, %v: a shared annotation array must be read once, and cost nothing more", c.kind, err, alloc>>20, took)
 		}
 	}
 }
