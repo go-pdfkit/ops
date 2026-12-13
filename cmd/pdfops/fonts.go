@@ -398,7 +398,7 @@ func isCut(s string) bool {
 	if len(tail) != cutTag || !strings.HasPrefix(tail, cutSep) {
 		return false
 	}
-	_, err := hex.DecodeString(tail[len(cutSep):])
+	_, err := hex.DecodeString(strings.TrimPrefix(tail, cutSep))
 	return err == nil
 }
 
