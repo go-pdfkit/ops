@@ -89,6 +89,7 @@ var commands = []command{
 	{"word", "[-pages <range>] <in.pdf> <out.docx>", "write the pages back out as a Word document", runWord},
 	{"excel", "[-pages <range>] <in.pdf> <out.xlsx>", "write the pages' tables out as a workbook", runExcel},
 	{"objects", "<in.pdf>", "write the object graph as JSON: what the file is made of", runObjects},
+	{"fonts", "[-f <page>] [-l <page>] [-json | -set] <in.pdf | directory> …", "list the fonts the pages use, as poppler's pdffonts does", runFonts},
 	{"images", "[-pages <range>] <in.pdf> <out-directory>", "write out the pictures the pages place", runImages},
 	{"links", "[-pages <range>] <in.pdf>", "list the links the document carries and where each one leads", runLinks},
 	{"attachments", "[-to <directory>] <in.pdf>", "list the files the document carries, or write them out", runAttachments},
