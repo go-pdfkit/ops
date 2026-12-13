@@ -195,7 +195,8 @@ func fontNames(fonts []fontEntry) []string {
 			if i := strings.IndexByte(n, '+'); i == 6 {
 				n = n[7:]
 			}
-			set[escapeText(n)] = true
+			// A space would split the name inside the -set line.
+			set[strings.ReplaceAll(escapeText(n), " ", `\x20`)] = true
 		}
 	}
 	out := make([]string, 0, len(set))
@@ -226,11 +227,16 @@ type fontWalker struct {
 	rows   []*fontEntry
 	byRef  map[reader.Ref]*fontEntry
 	inline map[string]*fontEntry
-	seen   map[reader.Ref]bool // forms, patterns and Type 3 fonts entered on this page
-	page   int
-	steps  int
-	refs   int // page numbers kept in the rows, in total
-	err    error
+	lists  map[reader.Ref][]reader.Object // shared /Font dictionaries, by reference
+	pages  map[reader.Ref][]*fontEntry    // rows used by a shared page /Resources, by reference
+
+	touched    []*fontEntry // rows met while a shared page /Resources is walked
+	touchedSet map[*fontEntry]bool
+	seen       map[reader.Ref]bool // forms, patterns and Type 3 fonts entered on this page
+	page       int
+	steps      int
+	refs       int // page numbers kept in the rows, in total
+	err        error
 }
 
 // walkFonts lists the fonts the pages first..last use, in the order they are
@@ -243,14 +249,19 @@ func walkFonts(doc *reader.Document, first, last int) ([]fontEntry, error) {
 	if last < 1 || last > n {
 		last = n
 	}
-	w := &fontWalker{doc: doc, byRef: map[reader.Ref]*fontEntry{}, inline: map[string]*fontEntry{}}
+	w := &fontWalker{doc: doc, byRef: map[reader.Ref]*fontEntry{}, inline: map[string]*fontEntry{}, lists: map[reader.Ref][]reader.Object{}, pages: map[reader.Ref][]*fontEntry{}}
 	for p := first; p <= last && w.err == nil; p++ {
-		// Every p in 1..n names a leaf the page-tree walk already resolved, so
-		// Page cannot fail here; were it to, a nil dictionary has no fonts.
-		pg, _ := doc.Page(p)
+		// Reading an object can make the reader repair the file, which rebuilds
+		// the page list: page p may then be gone. The answer for the pages
+		// already listed is no longer the file's, so the verb fails.
+		pg, err := doc.Page(p)
+		if err != nil {
+			w.err = fmt.Errorf("page %d can no longer be read (the file was repaired while it was walked): %w", p, err)
+			break
+		}
 		w.page = p
 		w.seen = map[reader.Ref]bool{}
-		w.resources(w.dict(pg.Get("Resources")), 0)
+		w.pageResources(pg.Get("Resources"))
 		w.annotations(pg)
 	}
 	out := make([]fontEntry, len(w.rows))
@@ -258,6 +269,32 @@ func walkFonts(doc *reader.Document, first, last int) ([]fontEntry, error) {
 		out[i] = *r
 	}
 	return out, w.err
+}
+
+// pageResources walks a page's resources. Pages that share one resource
+// dictionary by reference (the usual case) draw on the same fonts: the first
+// walks it, collecting the rows it touched, and the others only pay for them.
+func (w *fontWalker) pageResources(o reader.Object) {
+	ref, isRef := o.(reader.Ref)
+	if !isRef {
+		w.resources(w.dict(o), 0)
+		return
+	}
+	if rows, ok := w.pages[ref]; ok {
+		// No step is spent: every row costs a (font, page) pair, which is bounded.
+		for _, e := range rows {
+			if !w.addPage(e) {
+				return
+			}
+		}
+		return
+	}
+	w.touched, w.touchedSet = []*fontEntry{}, map[*fontEntry]bool{}
+	w.resources(w.dict(o), 0)
+	if w.err == nil {
+		w.pages[ref] = w.touched
+	}
+	w.touched, w.touchedSet = nil, nil
 }
 
 // obj resolves an entry to a direct object; whatever cannot be resolved is Null.
@@ -319,34 +356,84 @@ func (w *fontWalker) resources(res reader.Dict, depth int) {
 		return
 	}
 	if depth > maxFontDepth {
+		w.err = fmt.Errorf("resources nested more than %d deep: giving up", maxFontDepth)
 		return
 	}
-	if w.steps++; w.steps > maxFontSteps {
-		w.err = fmt.Errorf("more than %d resource dictionaries: giving up", maxFontSteps)
+	if !w.charge(1) {
 		return
 	}
-	fonts := w.dict(res.Get("Font"))
-	for _, k := range sortedKeys(fonts) {
-		w.font(fonts[k], depth)
+	for _, f := range w.fontList(res.Get("Font")) {
+		w.font(f, depth)
 	}
 	xo := w.dict(res.Get("XObject"))
+	if !w.charge(len(xo)) {
+		return
+	}
 	for _, k := range sortedKeys(xo) {
 		if s, ok := w.obj(xo[k]).(*reader.Stream); ok && w.enter(xo[k]) && w.name(s.Dict.Get("Subtype")) == "Form" {
 			w.resources(w.dict(s.Dict.Get("Resources")), depth+1)
 		}
 	}
 	pat := w.dict(res.Get("Pattern"))
+	if !w.charge(len(pat)) {
+		return
+	}
 	for _, k := range sortedKeys(pat) {
 		if s, ok := w.obj(pat[k]).(*reader.Stream); ok && w.enter(pat[k]) {
 			w.resources(w.dict(s.Dict.Get("Resources")), depth+1)
 		}
 	}
 	gs := w.dict(res.Get("ExtGState"))
+	if !w.charge(len(gs)) {
+		return
+	}
 	for _, k := range sortedKeys(gs) {
 		if arr, ok := w.obj(w.dict(gs[k]).Get("Font")).(reader.Array); ok && len(arr) > 0 {
 			w.font(arr[0], depth)
 		}
 	}
+}
+
+// charge spends n of the step budget, one per resource dictionary and one per
+// entry visited in it, and refuses when it is spent.
+func (w *fontWalker) charge(n int) bool {
+	if w.steps += n; w.steps > maxFontSteps {
+		w.err = fmt.Errorf("more than %d resource entries: giving up", maxFontSteps)
+		return false
+	}
+	return true
+}
+
+// fontList is the distinct fonts a /Font entry names, in the order its keys
+// sort. A /Font dictionary shared by reference between pages is read once and
+// kept: a page that uses it pays for its distinct fonts, not for its keys.
+func (w *fontWalker) fontList(o reader.Object) []reader.Object {
+	ref, isRef := o.(reader.Ref)
+	if isRef {
+		if l, ok := w.lists[ref]; ok {
+			w.charge(len(l))
+			return l
+		}
+	}
+	fonts := w.dict(o)
+	if !w.charge(len(fonts)) {
+		return nil
+	}
+	var list []reader.Object
+	dup := map[reader.Ref]bool{}
+	for _, k := range sortedKeys(fonts) {
+		if r, ok := fonts[k].(reader.Ref); ok {
+			if dup[r] {
+				continue
+			}
+			dup[r] = true
+		}
+		list = append(list, fonts[k])
+	}
+	if isRef {
+		w.lists[ref] = list
+	}
+	return list
 }
 
 // enter marks a referenced object as visited on this page and says whether it
@@ -421,22 +508,36 @@ func (w *fontWalker) font(o reader.Object, depth int) {
 			w.rows = append(w.rows, e)
 		}
 	}
-	if n := len(e.Pages); n == 0 || e.Pages[n-1] != w.page {
-		// Every row keeps the pages it is used on, so the rows hold fonts x
-		// pages numbers: bounded in TOTAL, since maxFontRows and the step
-		// budget each bound only one factor.
-		if w.refs >= maxFontPageRefs {
-			w.err = fmt.Errorf("more than %d (font, page) pairs: giving up", maxFontPageRefs)
-			return
-		}
-		w.refs++
-		e.Pages = append(e.Pages, w.page)
+	if !w.addPage(e) {
+		return
 	}
 	// A Type 3 glyph procedure draws with the font's own /Resources. poppler's pdffonts
 	// does not descend into them; this walk does, by design of the brief.
 	if w.name(fd.Get("Subtype")) == "Type3" && w.enter(o) {
 		w.resources(w.dict(fd.Get("Resources")), depth+1)
 	}
+}
+
+// addPage records the current page in a row, once, and remembers the row as
+// used by the page's resources when they are being collected. It says whether
+// the walk may go on.
+func (w *fontWalker) addPage(e *fontEntry) bool {
+	if w.touched != nil && !w.touchedSet[e] {
+		w.touchedSet[e] = true
+		w.touched = append(w.touched, e)
+	}
+	if n := len(e.Pages); n == 0 || e.Pages[n-1] != w.page {
+		// Every row keeps the pages it is used on, so the rows hold fonts x
+		// pages numbers: bounded in TOTAL, since maxFontRows and the step
+		// budget each bound only one factor.
+		if w.refs >= maxFontPageRefs {
+			w.err = fmt.Errorf("more than %d (font, page) pairs: giving up", maxFontPageRefs)
+			return false
+		}
+		w.refs++
+		e.Pages = append(e.Pages, w.page)
+	}
+	return true
 }
 
 // describe reads the columns of one font dictionary.

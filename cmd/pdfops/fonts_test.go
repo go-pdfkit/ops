@@ -369,11 +369,16 @@ func TestFontsHostileFilesTerminate(t *testing.T) {
 		p := writeFontsTemp(t, name+".pdf", b)
 		done := make(chan string, 1)
 		go func() {
-			if code, _, errOut := exec("fonts", p); code != 0 {
+			code, _, errOut := exec("fonts", p)
+			switch {
+			case name == "ladder" && (code != 1 || !strings.Contains(errOut, "giving up")):
+				// 60 rungs are deeper than the bound: a refusal, not a cutoff.
+				done <- fmt.Sprintf("exit %d, want a refusal: %s", code, errOut)
+			case name != "ladder" && code != 0:
 				done <- fmt.Sprintf("exit %d: %s", code, errOut)
-				return
+			default:
+				done <- ""
 			}
-			done <- ""
 		}()
 		select {
 		case msg := <-done:
@@ -500,8 +505,9 @@ func TestFontsDepthBound(t *testing.T) {
 	if got := listedNames(t, formChain(maxFontDepth)...); fmt.Sprint(got) != "[Bottom]" {
 		t.Errorf("a font %d forms down is not listed: %v", maxFontDepth, got)
 	}
-	if got := listedNames(t, formChain(maxFontDepth+1)...); len(got) != 0 {
-		t.Errorf("a font %d forms down, past the bound, is listed: %v", maxFontDepth+1, got)
+	p := writeFontsTemp(t, "past.pdf", rawPDF(formChain(maxFontDepth+1)...))
+	if code, _, errOut := exec("fonts", p); code != 1 || !strings.Contains(errOut, "giving up") {
+		t.Errorf("a font %d forms down, past the bound: exit %d, stderr %q, want a refusal", maxFontDepth+1, code, errOut)
 	}
 }
 
