@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-pdfkit/reader"
 )
@@ -312,12 +313,21 @@ func TestFontsMatchPdffonts(t *testing.T) {
 		}
 	}
 	for name, p := range paths {
-		for _, rng := range [][]string{nil, {"-f", "2", "-l", "2"}} {
+		_, ours := files[name] // a file this test writes MUST be compared; a corpus file may be one poppler refuses
+		ranges := [][]string{nil, {"-f", "2", "-l", "2"}}
+		if name == "edge" {
+			ranges = ranges[:1] // one page: poppler refuses page 2, rightly
+		}
+		for _, rng := range ranges {
 			want := osexec.Command(oracle, append(append([]string{}, rng...), p)...)
 			var stdout bytes.Buffer
 			want.Stdout = &stdout
 			if err := want.Run(); err != nil {
-				t.Logf("%s: pdffonts refused it (%v); not compared", name, err)
+				if ours {
+					t.Errorf("%s %v: pdffonts refused our own fixture (%v): NOT COMPARED", name, rng, err)
+				} else {
+					t.Logf("SKIPPED, NOT COMPARED: %s %v: pdffonts refused this corpus file (%v)", name, rng, err)
+				}
 				continue
 			}
 			code, got, errOut := exec(append(append([]string{"fonts"}, rng...), p)...)
@@ -356,15 +366,23 @@ func TestFontsHostileFilesTerminate(t *testing.T) {
 	objs = append(objs, "<< /Type /Font /Subtype /Type1 /BaseFont /Deep >>")
 	ladder := rawPDF(objs...)
 	for name, b := range map[string][]byte{"self": selfForm, "ladder": ladder} {
-		done := make(chan struct{})
+		p := writeFontsTemp(t, name+".pdf", b)
+		done := make(chan string, 1)
 		go func() {
-			defer close(done)
-			p := writeFontsTemp(t, name+".pdf", b)
 			if code, _, errOut := exec("fonts", p); code != 0 {
-				t.Errorf("%s: exit %d: %s", name, code, errOut)
+				done <- fmt.Sprintf("exit %d: %s", code, errOut)
+				return
 			}
+			done <- ""
 		}()
-		<-done
+		select {
+		case msg := <-done:
+			if msg != "" {
+				t.Errorf("%s: %s", name, msg)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatalf("%s: the walk did not terminate within 30 s", name)
+		}
 	}
 }
 

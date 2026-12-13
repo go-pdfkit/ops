@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-pdfkit/reader"
 )
@@ -48,21 +50,21 @@ func runFonts(c *context, args []string) error {
 		case err != nil && *asSet:
 			// The scanner this replaces wrote the failure in the line's own
 			// shape, so a log that mixes both stays one table.
-			fmt.Fprintf(c.out, "%s\tERR %v\n", strings.TrimSuffix(filepath.Base(path), ".pdf"), err)
+			fmt.Fprintf(c.out, "%s\tERR %s\n", escapeText(strings.TrimSuffix(filepath.Base(path), ".pdf")), escapeText(err.Error()))
 			failed++
 		case err != nil:
-			fmt.Fprintf(c.errOut, "pdfops fonts: %s: %v\n", path, err)
+			fmt.Fprintf(c.errOut, "pdfops fonts: %s: %s\n", escapeText(path), escapeText(err.Error()))
 			failed++
 		case *asSet:
-			fmt.Fprintf(c.out, "%s\tP%d\t%s\n", strings.TrimSuffix(filepath.Base(path), ".pdf"), pages, strings.Join(fontNames(fonts), " "))
+			fmt.Fprintf(c.out, "%s\tP%d\t%s\n", escapeText(strings.TrimSuffix(filepath.Base(path), ".pdf")), pages, strings.Join(fontNames(fonts), " "))
 		case *asJSON:
-			docs = append(docs, jsonFonts{File: path, Pages: pages, Fonts: fonts})
+			docs = append(docs, jsonFonts{File: escapeText(path), Pages: pages, Fonts: fonts})
 		default:
 			if len(files) > 1 {
 				if i > 0 {
 					fmt.Fprintln(c.out)
 				}
-				fmt.Fprintf(c.out, "==> %s <==\n", path)
+				fmt.Fprintf(c.out, "==> %s <==\n", escapeText(path))
 			}
 			writeFontTable(c, fonts)
 		}
@@ -97,6 +99,32 @@ func expandPDFs(args []string) []string {
 		out = append(out, a)
 	}
 	return out
+}
+
+// escapeText makes a name from the file safe to print: every byte that is not
+// printable text (a control byte, DEL, a C1 control, a bidi override, a byte
+// that is not UTF-8) becomes \xNN or \uNNNN. A PDF name carries any byte
+// through #xx, so unescaped it writes escape sequences to the reader's
+// terminal and forges rows, columns and lines. One helper, every text output.
+func escapeText(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && n == 1:
+			fmt.Fprintf(&b, `\x%02x`, s[i])
+		case unicode.IsPrint(r):
+			b.WriteString(s[i : i+n])
+		case r < 0x80:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		case r <= 0xffff:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			fmt.Fprintf(&b, `\U%08x`, r)
+		}
+		i += n
+	}
+	return b.String()
 }
 
 // A jsonFonts is the -json answer for one file.
@@ -167,7 +195,7 @@ func fontNames(fonts []fontEntry) []string {
 			if i := strings.IndexByte(n, '+'); i == 6 {
 				n = n[7:]
 			}
-			set[n] = true
+			set[escapeText(n)] = true
 		}
 	}
 	out := make([]string, 0, len(set))
@@ -187,6 +215,10 @@ const (
 	maxFontDepth = 32        // nested forms / patterns / Type 3 resources
 	maxFontSteps = 2_000_000 // resource dictionaries examined, over the whole file
 	maxFontRows  = 100_000   // distinct fonts listed
+
+	// maxFontPageRefs bounds the page numbers kept over all rows: 1M is 8 MB,
+	// and a document of 1000 pages that uses 1000 fonts on each is the limit.
+	maxFontPageRefs = 1_000_000
 )
 
 type fontWalker struct {
@@ -197,6 +229,7 @@ type fontWalker struct {
 	seen   map[reader.Ref]bool // forms, patterns and Type 3 fonts entered on this page
 	page   int
 	steps  int
+	refs   int // page numbers kept in the rows, in total
 	err    error
 }
 
@@ -212,10 +245,9 @@ func walkFonts(doc *reader.Document, first, last int) ([]fontEntry, error) {
 	}
 	w := &fontWalker{doc: doc, byRef: map[reader.Ref]*fontEntry{}, inline: map[string]*fontEntry{}}
 	for p := first; p <= last && w.err == nil; p++ {
-		pg, err := doc.Page(p)
-		if err != nil {
-			continue // a page that cannot be read has no fonts to list
-		}
+		// Every p in 1..n names a leaf the page-tree walk already resolved, so
+		// Page cannot fail here; were it to, a nil dictionary has no fonts.
+		pg, _ := doc.Page(p)
 		w.page = p
 		w.seen = map[reader.Ref]bool{}
 		w.resources(w.dict(pg.Get("Resources")), 0)
@@ -390,6 +422,14 @@ func (w *fontWalker) font(o reader.Object, depth int) {
 		}
 	}
 	if n := len(e.Pages); n == 0 || e.Pages[n-1] != w.page {
+		// Every row keeps the pages it is used on, so the rows hold fonts x
+		// pages numbers: bounded in TOTAL, since maxFontRows and the step
+		// budget each bound only one factor.
+		if w.refs >= maxFontPageRefs {
+			w.err = fmt.Errorf("more than %d (font, page) pairs: giving up", maxFontPageRefs)
+			return
+		}
+		w.refs++
 		e.Pages = append(e.Pages, w.page)
 	}
 	// A Type 3 glyph procedure draws with the font's own /Resources. poppler's pdffonts
@@ -491,8 +531,9 @@ func (w *fontWalker) describe(fd reader.Dict) fontEntry {
 	if base == "" {
 		e.Name = "[none]"
 	} else {
-		e.Name = base
+		e.Name = escapeText(base)
 	}
+	e.Encoding = escapeText(e.Encoding)
 	// poppler falls back to StandardEncoding for a Type 1 font that brings
 	// no program and names no encoding.
 	if e.Encoding == "Builtin" && e.Emb && sub == "TrueType" {
