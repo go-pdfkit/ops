@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/go-pdfkit/reader/budgetcheck"
 )
 
 // r18Pictures: n pages sharing ONE content stream that says a word and draws
@@ -35,8 +37,8 @@ func TestR18CompareStaysWithinOneCeiling(t *testing.T) {
 	file := r18Pictures(200, 7<<20)
 	var err error
 	alloc, _ := r13Alloc(func() { _, err = Compare(file, file) })
-	if err == nil && alloc > r16Bound(len(file)) {
-		t.Errorf("%d B of file: Compare allocated %d B (%.0fx the file) and succeeded", len(file), alloc, float64(alloc)/float64(len(file)))
+	if alloc > r16Bound(len(file)) {
+		t.Errorf("%d B of file: Compare allocated %d B (%.0fx the file), err=%v", len(file), alloc, float64(alloc)/float64(len(file)), err)
 	}
 }
 
@@ -85,34 +87,15 @@ var heldByCaller = map[string]string{
 // reader's package-level functions: they are charged to nothing. Every decode
 // goes through a Document method, charged to the document's delivery ceiling.
 func TestNoPackageLevelDecodeIsCalled(t *testing.T) {
-	var files []string
-	for _, pat := range []string{"*.go", filepath.Join("cmd", "pdfops", "*.go")} {
-		m, err := filepath.Glob(pat)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files = append(files, m...)
+	// Every package of the module, subpackages included, and every identifier
+	// that resolves to one of those functions: a call, a function value, an
+	// aliased or dot import.
+	uses, checked, err := budgetcheck.Check(".")
+	if err != nil {
+		t.Fatal(err)
 	}
-	forbidden := []string{
-		"reader.Decode(", "reader.DecodeRecovering(", "reader.DecodeRecoveringBudget(",
-		"reader.DecodeBudgeted(", "reader.DecodeRecoveringLimit(", "reader.DecodeStream(",
-		"reader.DecodeStreamRecovering(", "reader.OperationsBudget(", "reader.NewContentScanner(",
-	}
-	checked := 0
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		checked++
-		for _, bad := range forbidden {
-			if bytes.Contains(src, []byte(bad)) {
-				t.Errorf("%s calls %s: use the Document method, charged to the ceiling", f, bad)
-			}
-		}
+	for _, u := range uses {
+		t.Errorf("%s: use the Document method, charged to the ceiling", u)
 	}
 	if checked < 20 {
 		t.Fatalf("only %d sources checked", checked)

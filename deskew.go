@@ -170,6 +170,12 @@ func SkewAnglesContext(ctx context.Context, pdf []byte, opt DeskewOptions) ([]Pa
 			if cerr := ctx.Err(); cerr != nil {
 				return nil, cerr
 			}
+			// ⛔ A REFUSAL IS NEVER PER-PAGE DATA. The ceiling stopping page 7 says
+			// the document is over what this call may spend; folding it into the
+			// page's Err delivered 19 pages of 40 and an output file, err nil.
+			if IsRefusal(err) {
+				return nil, fmt.Errorf("drawing page %d at %g DPI: %w", i, opt.dpi(), err)
+			}
 			out = append(out, PageSkew{Page: i, Err: fmt.Errorf("drawing page %d at %g DPI: %w", i, opt.dpi(), err)})
 			continue
 		}

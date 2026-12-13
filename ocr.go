@@ -244,10 +244,13 @@ func (d *Doc) OCR(ctx context.Context, rec *lstm.Recognizer, opt OCROptions) (*O
 		if timeout > 0 {
 			skipCtx, skipCancel = context.WithTimeout(ctx, timeout)
 		}
-		reason, timedOut := ocrSkip(skipCtx, src, d, pn, opt.Force)
+		reason, timedOut, refused := ocrSkip(skipCtx, src, d, pn, opt.Force)
 		skipCancel()
 		if err := ctx.Err(); err != nil {
 			return res, err
+		}
+		if refused != nil {
+			return res, fmt.Errorf("ops: page %d: %w", pn, refused)
 		}
 		if timedOut {
 			warn(pn, OCRRecognizeTimeout, "reading the page's existing text took longer than the %v it had", timeout.Round(time.Millisecond))
@@ -271,6 +274,9 @@ func (d *Doc) OCR(ctx context.Context, rec *lstm.Recognizer, opt OCROptions) (*O
 		if err != nil {
 			if ctx.Err() != nil {
 				return res, ctx.Err()
+			}
+			if IsRefusal(err) {
+				return res, fmt.Errorf("ops: page %d: %w", pn, err)
 			}
 			failed++
 			res.Pages = append(res.Pages, pg)
@@ -322,25 +328,29 @@ var (
 // text is bounded by ctx, which the caller has already narrowed to the page's
 // time; timedOut says the page's time ran out doing it, which is a page that
 // timed out and not a page that has text.
-func ocrSkip(ctx context.Context, src *reader.Document, d *Doc, pn int, force bool) (reason string, timedOut bool) {
+func ocrSkip(ctx context.Context, src *reader.Document, d *Doc, pn int, force bool) (reason string, timedOut bool, refused error) {
 	if force {
-		return "", false
+		return "", false, nil
 	}
 	text, err := ocrExtract(ctx, src, pn)
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		return "", true
+		return "", true, nil
+	}
+	if IsRefusal(err) {
+		// A ceiling is not a page that has no text: it aborts the run.
+		return "", false, err
 	}
 	if err != nil {
 		// Unreadable text is not a page without text: reading it could double
 		// what is there, so it is left alone and said so.
-		return "its text could not be read: " + err.Error(), false
+		return "its text could not be read: " + err.Error(), false, nil
 	}
 	for _, r := range text {
 		if !unicode.IsSpace(r) {
-			return "it already has text", false
+			return "it already has text", false, nil
 		}
 	}
-	return "", false
+	return "", false, nil
 }
 
 // ocrPage draws, reads and maps one page. Its error is the page's, already
