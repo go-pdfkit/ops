@@ -394,10 +394,11 @@ func (w *fontWalker) name(o reader.Object) string {
 
 // isCut says that s ends in a cut tag.
 func isCut(s string) bool {
-	if len(s) < cutTag || s[len(s)-cutTag:len(s)-cutHex] != cutSep {
+	tail := s[max(0, len(s)-cutTag):]
+	if len(tail) != cutTag || !strings.HasPrefix(tail, cutSep) {
 		return false
 	}
-	_, err := hex.DecodeString(s[len(s)-cutHex:])
+	_, err := hex.DecodeString(tail[len(cutSep):])
 	return err == nil
 }
 

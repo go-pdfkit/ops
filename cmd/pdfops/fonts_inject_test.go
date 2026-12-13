@@ -53,6 +53,15 @@ func TestACutNameIsDistinctAndUnforgeable(t *testing.T) {
 	if got := w.show(a); !strings.Contains(got, `\cut:`) || strings.Contains(got, "\x00") {
 		t.Errorf("show of a cut name = %q", got)
 	}
+	for s, want := range map[string]bool{
+		"": false, "\x00cut:ab": false, "ab": false, "x\x00cut:0123456789abcdef": true,
+		"\x00cut:0123456789abcdef": true, "\x00cut:0123456789abcdeg": false, "x\x01cut:0123456789abcdef": false,
+		"\x00cut:0123456789abcdef!": false,
+	} {
+		if isCut(s) != want {
+			t.Errorf("isCut(%q) = %t", s, !want)
+		}
+	}
 	// real names that look like a tag
 	shown := map[string]string{}
 	for _, real := range []string{
