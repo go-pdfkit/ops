@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -214,7 +215,7 @@ func fontNames(fonts []fontEntry) []string {
 // a file that is simply enormous.
 const (
 	maxFontDepth = 32        // nested forms / patterns / Type 3 resources
-	maxFontSteps = 2_000_000 // resource dictionaries examined, over the whole file
+	maxFontSteps = 4_000_000 // dictionary entries, array elements and objects read, over the whole file
 	maxFontRows  = 100_000   // distinct fonts listed
 
 	// maxFontPageRefs bounds the page numbers kept over all rows: 1M is 8 MB,
@@ -229,6 +230,9 @@ type fontWalker struct {
 	inline map[string]*fontEntry
 	lists  map[reader.Ref][]reader.Object // shared /Font dictionaries, by reference
 	pages  map[reader.Ref][]*fontEntry    // rows used by a shared page /Resources, by reference
+
+	annotArrays map[reader.Ref][]*fontEntry // rows used by a shared /Annots array
+	annotOne    map[reader.Ref][]*fontEntry // rows used by one annotation
 
 	touched    []*fontEntry // rows met while a shared page /Resources is walked
 	touchedSet map[*fontEntry]bool
@@ -249,11 +253,14 @@ func walkFonts(doc *reader.Document, first, last int) ([]fontEntry, error) {
 	if last < 1 || last > n {
 		last = n
 	}
-	w := &fontWalker{doc: doc, byRef: map[reader.Ref]*fontEntry{}, inline: map[string]*fontEntry{}, lists: map[reader.Ref][]reader.Object{}, pages: map[reader.Ref][]*fontEntry{}}
+	w := &fontWalker{doc: doc, byRef: map[reader.Ref]*fontEntry{}, inline: map[string]*fontEntry{}, lists: map[reader.Ref][]reader.Object{},
+		pages: map[reader.Ref][]*fontEntry{}, annotArrays: map[reader.Ref][]*fontEntry{}, annotOne: map[reader.Ref][]*fontEntry{}}
+	repaired := doc.Repaired()
 	for p := first; p <= last && w.err == nil; p++ {
 		// Reading an object can make the reader repair the file, which rebuilds
-		// the page list: page p may then be gone. The answer for the pages
-		// already listed is no longer the file's, so the verb fails.
+		// the page list: page p may then be gone (an error here), or still be
+		// there but hold something else (caught after the loop). Either way the
+		// pages already listed are no longer the file's answer, so the verb fails.
 		pg, err := doc.Page(p)
 		if err != nil {
 			w.err = fmt.Errorf("page %d can no longer be read (the file was repaired while it was walked): %w", p, err)
@@ -263,6 +270,9 @@ func walkFonts(doc *reader.Document, first, last int) ([]fontEntry, error) {
 		w.seen = map[reader.Ref]bool{}
 		w.pageResources(pg.Get("Resources"))
 		w.annotations(pg)
+	}
+	if w.err == nil && doc.Repaired() != repaired {
+		w.err = errors.New("the file was repaired while it was walked: the pages listed so far are not the repaired file's; run it again")
 	}
 	out := make([]fontEntry, len(w.rows))
 	for i, r := range w.rows {
@@ -275,13 +285,23 @@ func walkFonts(doc *reader.Document, first, last int) ([]fontEntry, error) {
 // dictionary by reference (the usual case) draw on the same fonts: the first
 // walks it, collecting the rows it touched, and the others only pay for them.
 func (w *fontWalker) pageResources(o reader.Object) {
-	ref, isRef := o.(reader.Ref)
-	if !isRef {
-		w.resources(w.dict(o), 0)
+	if ref, isRef := o.(reader.Ref); isRef {
+		w.memoized(w.pages, ref, func() { w.resources(w.dict(o), 0) })
 		return
 	}
-	if rows, ok := w.pages[ref]; ok {
-		// No step is spent: every row costs a (font, page) pair, which is bounded.
+	w.resources(w.dict(o), 0)
+}
+
+// memoized runs walk, which lists the fonts of the object ref names, once per
+// reference: the rows it touches are kept in memo, and a later use of the
+// object replays them (each one charged) instead of walking again. The walk
+// starts from a clean per-page set of entered forms, so that what it finds
+// does not depend on what the page met before it.
+func (w *fontWalker) memoized(memo map[reader.Ref][]*fontEntry, ref reader.Ref, walk func()) {
+	if rows, ok := memo[ref]; ok {
+		if !w.charge(len(rows)) {
+			return
+		}
 		for _, e := range rows {
 			if !w.addPage(e) {
 				return
@@ -289,16 +309,28 @@ func (w *fontWalker) pageResources(o reader.Object) {
 		}
 		return
 	}
-	w.touched, w.touchedSet = []*fontEntry{}, map[*fontEntry]bool{}
-	w.resources(w.dict(o), 0)
+	outer, outerSet, seen := w.touched, w.touchedSet, w.seen
+	w.touched, w.touchedSet, w.seen = []*fontEntry{}, map[*fontEntry]bool{}, map[reader.Ref]bool{}
+	walk()
+	mine := w.touched
+	w.touched, w.touchedSet, w.seen = outer, outerSet, seen
 	if w.err == nil {
-		w.pages[ref] = w.touched
+		memo[ref] = mine
 	}
-	w.touched, w.touchedSet = nil, nil
+	for _, e := range mine {
+		if outer != nil && !outerSet[e] {
+			outerSet[e] = true
+			w.touched = append(w.touched, e)
+		}
+	}
 }
 
-// obj resolves an entry to a direct object; whatever cannot be resolved is Null.
+// obj resolves an entry to a direct object; whatever cannot be resolved is
+// Null. A reference resolved is a step of the budget: no object is read for free.
 func (w *fontWalker) obj(o reader.Object) reader.Object {
+	if _, isRef := o.(reader.Ref); isRef && !w.charge(1) {
+		return reader.Null{}
+	}
 	// Resolve answers Null itself for a nil object, an absent entry and a
 	// reference to nothing, and a non-nil object whenever it answers no error.
 	r, err := w.doc.Resolve(o)
@@ -366,37 +398,48 @@ func (w *fontWalker) resources(res reader.Dict, depth int) {
 		w.font(f, depth)
 	}
 	xo := w.dict(res.Get("XObject"))
-	if !w.charge(len(xo)) {
-		return
-	}
-	for _, k := range sortedKeys(xo) {
+	for _, k := range w.keys(xo) {
 		if s, ok := w.obj(xo[k]).(*reader.Stream); ok && w.enter(xo[k]) && w.name(s.Dict.Get("Subtype")) == "Form" {
 			w.resources(w.dict(s.Dict.Get("Resources")), depth+1)
 		}
 	}
 	pat := w.dict(res.Get("Pattern"))
-	if !w.charge(len(pat)) {
-		return
-	}
-	for _, k := range sortedKeys(pat) {
+	for _, k := range w.keys(pat) {
 		if s, ok := w.obj(pat[k]).(*reader.Stream); ok && w.enter(pat[k]) {
 			w.resources(w.dict(s.Dict.Get("Resources")), depth+1)
 		}
 	}
 	gs := w.dict(res.Get("ExtGState"))
-	if !w.charge(len(gs)) {
-		return
-	}
-	for _, k := range sortedKeys(gs) {
+	for _, k := range w.keys(gs) {
 		if arr, ok := w.obj(w.dict(gs[k]).Get("Font")).(reader.Array); ok && len(arr) > 0 {
 			w.font(arr[0], depth)
 		}
 	}
 }
 
+// keys is the only way the walk ranges over a dictionary: its entries are
+// charged to the step budget, and a spent budget yields none.
+func (w *fontWalker) keys(d reader.Dict) []reader.Name {
+	if !w.charge(len(d)) {
+		return nil
+	}
+	return sortedKeys(d)
+}
+
+// elems is the only way the walk ranges over an array, charged like keys.
+func (w *fontWalker) elems(a reader.Array) reader.Array {
+	if !w.charge(len(a)) {
+		return nil
+	}
+	return a
+}
+
 // charge spends n of the step budget, one per resource dictionary and one per
 // entry visited in it, and refuses when it is spent.
 func (w *fontWalker) charge(n int) bool {
+	if w.err != nil {
+		return false
+	}
 	if w.steps += n; w.steps > maxFontSteps {
 		w.err = fmt.Errorf("more than %d resource entries: giving up", maxFontSteps)
 		return false
@@ -411,17 +454,16 @@ func (w *fontWalker) fontList(o reader.Object) []reader.Object {
 	ref, isRef := o.(reader.Ref)
 	if isRef {
 		if l, ok := w.lists[ref]; ok {
-			w.charge(len(l))
+			if !w.charge(len(l)) {
+				return nil
+			}
 			return l
 		}
 	}
 	fonts := w.dict(o)
-	if !w.charge(len(fonts)) {
-		return nil
-	}
 	var list []reader.Object
 	dup := map[reader.Ref]bool{}
-	for _, k := range sortedKeys(fonts) {
+	for _, k := range w.keys(fonts) {
 		if r, ok := fonts[k].(reader.Ref); ok {
 			if dup[r] {
 				continue
@@ -451,24 +493,40 @@ func (w *fontWalker) enter(o reader.Object) bool {
 }
 
 // annotations follows the appearance streams of a page's annotations.
+// The array and each annotation are read once per reference, whatever the
+// number of pages that share them.
 func (w *fontWalker) annotations(pg reader.Dict) {
+	o := pg.Get("Annots")
+	if ref, ok := o.(reader.Ref); ok {
+		w.memoized(w.annotArrays, ref, func() { w.annotationList(o) })
+		return
+	}
+	w.annotationList(o)
+}
+
+func (w *fontWalker) annotationList(o reader.Object) {
 	// Anything but an array ranges as nothing.
-	annots, _ := w.obj(pg.Get("Annots")).(reader.Array)
-	for _, a := range annots {
-		if w.err != nil {
-			return
+	annots, _ := w.obj(o).(reader.Array)
+	for _, a := range w.elems(annots) {
+		if ref, ok := a.(reader.Ref); ok {
+			w.memoized(w.annotOne, ref, func() { w.annotation(a) })
+			continue
 		}
-		n := w.dict(w.dict(a).Get("AP")).Get("N")
-		switch v := w.obj(n).(type) {
-		case *reader.Stream:
-			if w.enter(n) {
-				w.resources(w.dict(v.Dict.Get("Resources")), 1)
-			}
-		case reader.Dict: // one stream per appearance state
-			for _, k := range sortedKeys(v) {
-				if s, ok := w.obj(v[k]).(*reader.Stream); ok && w.enter(v[k]) {
-					w.resources(w.dict(s.Dict.Get("Resources")), 1)
-				}
+		w.annotation(a)
+	}
+}
+
+func (w *fontWalker) annotation(a reader.Object) {
+	n := w.dict(w.dict(a).Get("AP")).Get("N")
+	switch v := w.obj(n).(type) {
+	case *reader.Stream:
+		if w.enter(n) {
+			w.resources(w.dict(v.Dict.Get("Resources")), 1)
+		}
+	case reader.Dict: // one stream per appearance state
+		for _, k := range w.keys(v) {
+			if s, ok := w.obj(v[k]).(*reader.Stream); ok && w.enter(v[k]) {
+				w.resources(w.dict(s.Dict.Get("Resources")), 1)
 			}
 		}
 	}

@@ -287,8 +287,13 @@ func TestEveryFontBoundSetsTheError(t *testing.T) {
 		sets := false
 		ast.Inspect(ifs.Body, func(c ast.Node) bool {
 			if as, ok := c.(*ast.AssignStmt); ok {
-				for _, l := range as.Lhs {
-					if sel, ok := l.(*ast.SelectorExpr); ok && sel.Sel.Name == "err" {
+				for i, l := range as.Lhs {
+					sel, ok := l.(*ast.SelectorExpr)
+					if !ok || sel.Sel.Name != "err" {
+						continue
+					}
+					// err = nil clears a refusal: it is not one.
+					if id, isID := as.Rhs[min(i, len(as.Rhs)-1)].(*ast.Ident); !isID || id.Name != "nil" {
 						sets = true
 					}
 				}
@@ -308,5 +313,67 @@ func TestEveryFontBoundSetsTheError(t *testing.T) {
 		if !seen[b] {
 			t.Errorf("no check of %s found: the gate would pass without holding it", b)
 		}
+	}
+}
+
+// TestEveryWalkLoopIsCharged is the second half of the gate, for the bound that
+// is ABSENT: a loop over a PDF container that nobody charged passes the check
+// above, because there is no `if` to inspect. In the walker every dictionary
+// and array is ranged through w.keys, w.elems or w.fontList, which spend the
+// step budget; sortedKeys is reached through keys only; and the result of
+// charge, which says the budget is spent, is never dropped.
+func TestEveryWalkLoopIsCharged(t *testing.T) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "fonts.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := func(n ast.Node) int { return fset.Position(n.Pos()).Line }
+	charged := map[string]bool{"keys": true, "elems": true, "fontList": true}
+	ranged := 0
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		walks := fn.Name.Name == "walkFonts" || fn.Recv != nil && strings.Contains(fmt.Sprint(fn.Recv.List[0].Type.(*ast.StarExpr).X), "fontWalker")
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			switch s := n.(type) {
+			case *ast.RangeStmt:
+				if !walks {
+					return true
+				}
+				ranged++
+				ok := false
+				switch x := s.X.(type) {
+				case *ast.CallExpr:
+					sel, isSel := x.Fun.(*ast.SelectorExpr)
+					ok = isSel && charged[sel.Sel.Name]
+				case *ast.CompositeLit: // a fixed list
+					ok = true
+				case *ast.Ident: // the walker's own rows, not a PDF container
+					ok = x.Name == "rows" || x.Name == "mine"
+				case *ast.SelectorExpr:
+					ok = x.Sel.Name == "rows"
+				}
+				if !ok {
+					t.Errorf("fonts.go:%d: a range in %s over something that is not charged (use w.keys, w.elems or w.fontList)", line(s), fn.Name.Name)
+				}
+			case *ast.ExprStmt:
+				if c, isCall := s.X.(*ast.CallExpr); isCall {
+					if sel, isSel := c.Fun.(*ast.SelectorExpr); isSel && sel.Sel.Name == "charge" {
+						t.Errorf("fonts.go:%d: the result of charge is ignored: a spent budget would go on", line(s))
+					}
+				}
+			case *ast.CallExpr:
+				if id, isID := s.Fun.(*ast.Ident); isID && id.Name == "sortedKeys" && fn.Name.Name != "keys" {
+					t.Errorf("fonts.go:%d: sortedKeys called from %s: only w.keys, which charges, may call it", line(s), fn.Name.Name)
+				}
+			}
+			return true
+		})
+	}
+	if ranged < 8 {
+		t.Errorf("only %d ranges found in the walker: the gate would pass without holding it", ranged)
 	}
 }
