@@ -115,6 +115,9 @@ func TestFontsKeepAndShowAreBounded(t *testing.T) {
 	if w.show("\x01") != `\x01` || w.show("\x01") != `\x01` || len(w.escaped) != 1 {
 		t.Errorf("show did not memoize: %v", w.escaped)
 	}
+	if a := testing.AllocsPerRun(100, func() { w.show("\x01") }); a != 0 {
+		t.Errorf("a remembered name cost %v allocations to show again", a)
+	}
 	for i := 0; i < maxEscapes+10; i++ {
 		w.show(fmt.Sprint("n", i))
 	}

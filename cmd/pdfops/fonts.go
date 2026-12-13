@@ -375,10 +375,7 @@ func (w *fontWalker) dict(o reader.Object) reader.Dict {
 // name becomes a string of the walk (a gate holds that), and keep is the only
 // place the bytes read are charged.
 func (w *fontWalker) name(o reader.Object) string {
-	n, ok := w.obj(o).(reader.Name)
-	if !ok {
-		return ""
-	}
+	n, _ := w.obj(o).(reader.Name) // not a name: the empty one
 	return w.keep(string(n))
 }
 
