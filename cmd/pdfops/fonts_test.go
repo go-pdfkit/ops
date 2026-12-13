@@ -402,7 +402,7 @@ func TestFontsBoundsRefuse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &fontWalker{doc: doc, byRef: map[reader.Ref]*fontEntry{}, inline: map[string]*fontEntry{}, steps: maxFontSteps}
+	w := &fontWalker{doc: doc, byRef: map[reader.Ref]*fontEntry{}, inline: map[string]*fontEntry{}, steps: maxFontSteps, escaped: map[string]string{}}
 	w.seen = map[reader.Ref]bool{}
 	w.resources(reader.Dict{}, 0)
 	if w.err == nil {
@@ -441,7 +441,7 @@ func walkerOf(t *testing.T, objs ...string) *fontWalker {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fontWalker{doc: doc, byRef: map[reader.Ref]*fontEntry{}, inline: map[string]*fontEntry{}, seen: map[reader.Ref]bool{}, page: 1}
+	return &fontWalker{doc: doc, byRef: map[reader.Ref]*fontEntry{}, inline: map[string]*fontEntry{}, seen: map[reader.Ref]bool{}, page: 1, escaped: map[string]string{}}
 }
 
 // listedNames is the Name column of every font the pages of a document use.

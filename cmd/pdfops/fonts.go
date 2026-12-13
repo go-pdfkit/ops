@@ -221,6 +221,22 @@ const (
 	// maxFontPageRefs bounds the page numbers kept over all rows: 1M is 8 MB,
 	// and a document of 1000 pages that uses 1000 fonts on each is the limit.
 	maxFontPageRefs = 1_000_000
+
+	// maxNameBytes is the longest name the walk keeps. ISO 32000 Annex C
+	// (implementation limits) gives 127 as the longest name; PDF is not
+	// obliged to honour it, so a longer name is cut to that and ends in
+	// nameMarker, visibly, rather than refused: one odd font must not hide
+	// the others. The listing says "(cut)" instead of lying.
+	maxNameBytes = 127
+	nameMarker   = "...(cut)"
+
+	// maxFontTextBytes bounds the name bytes read over the whole walk and
+	// maxFontOutBytes the bytes the rows keep, which is the output: rows x
+	// name length, whereas maxFontRows and the step budget each bound one factor.
+	// -set and the table write at most 4 x maxFontOutBytes (\xNN), JSON twice that.
+	maxEscapes       = 100_000 // distinct escaped names remembered
+	maxFontTextBytes = 256 << 20
+	maxFontOutBytes  = 16 << 20
 )
 
 type fontWalker struct {
@@ -239,7 +255,10 @@ type fontWalker struct {
 	seen       map[reader.Ref]bool // forms, patterns and Type 3 fonts entered on this page
 	page       int
 	steps      int
-	refs       int // page numbers kept in the rows, in total
+	read       int               // name bytes read
+	out        int               // name bytes the rows keep
+	escaped    map[string]string // show: one escape per distinct kept name
+	refs       int               // page numbers kept in the rows, in total
 	err        error
 }
 
@@ -254,7 +273,8 @@ func walkFonts(doc *reader.Document, first, last int) ([]fontEntry, error) {
 		last = n
 	}
 	w := &fontWalker{doc: doc, byRef: map[reader.Ref]*fontEntry{}, inline: map[string]*fontEntry{}, lists: map[reader.Ref][]reader.Object{},
-		pages: map[reader.Ref][]*fontEntry{}, annotArrays: map[reader.Ref][]*fontEntry{}, annotOne: map[reader.Ref][]*fontEntry{}}
+		pages: map[reader.Ref][]*fontEntry{}, annotArrays: map[reader.Ref][]*fontEntry{}, annotOne: map[reader.Ref][]*fontEntry{},
+		escaped: map[string]string{}}
 	repaired := doc.Repaired()
 	for p := first; p <= last && w.err == nil; p++ {
 		// Reading an object can make the reader repair the file, which rebuilds
@@ -351,11 +371,53 @@ func (w *fontWalker) dict(o reader.Object) reader.Dict {
 	return nil
 }
 
+// name reads a name entry, cut to maxNameBytes. It is the ONLY place a PDF
+// name becomes a string of the walk (a gate holds that), and keep is the only
+// place the bytes read are charged.
 func (w *fontWalker) name(o reader.Object) string {
-	if n, ok := w.obj(o).(reader.Name); ok {
-		return string(n)
+	n, ok := w.obj(o).(reader.Name)
+	if !ok {
+		return ""
 	}
-	return ""
+	return w.keep(string(n))
+}
+
+// keep cuts a name to maxNameBytes, marks the cut, and charges the bytes read.
+func (w *fontWalker) keep(s string) string {
+	if len(s) > maxNameBytes {
+		s = s[:maxNameBytes-len(nameMarker)] + nameMarker
+	}
+	if w.read += len(s); w.read > maxFontTextBytes && w.err == nil {
+		w.err = fmt.Errorf("more than %d bytes of names read: giving up", maxFontTextBytes)
+	}
+	return s
+}
+
+// show escapes a kept name for printing, once per distinct name (the name is
+// at most maxNameBytes, so the memo is bounded by the rows that keep it).
+func (w *fontWalker) show(s string) string {
+	if e, ok := w.escaped[s]; ok {
+		return e
+	}
+	e := escapeText(s)
+	if len(w.escaped) < maxEscapes {
+		w.escaped[s] = e
+	}
+	return e
+}
+
+// own charges the bytes a new row keeps: its name, its encoding and the
+// names -set prints. A row over the budget is refused, which fails the verb.
+func (w *fontWalker) own(e *fontEntry) bool {
+	n := len(e.Name) + len(e.Encoding)
+	for _, s := range e.names {
+		n += 4 * len(s)
+	}
+	if w.out += n; w.out > maxFontOutBytes {
+		w.err = fmt.Errorf("more than %d bytes of font names to list: giving up", maxFontOutBytes)
+		return false
+	}
+	return true
 }
 
 // sortedKeys orders a dictionary's entries by the object they point at, then
@@ -557,6 +619,9 @@ func (w *fontWalker) font(o reader.Object, depth int) {
 				w.err = fmt.Errorf("more than %d fonts: giving up", maxFontRows)
 				return
 			}
+			if !w.own(&d) {
+				return
+			}
 			e = &d
 			if isRef {
 				w.byRef[ref] = e
@@ -634,7 +699,7 @@ func (w *fontWalker) describe(fd reader.Dict) fontEntry {
 		e.Encoding = "Custom"
 		switch enc := w.obj(fd.Get("Encoding")).(type) {
 		case reader.Name:
-			e.Encoding = string(enc)
+			e.Encoding = w.keep(string(enc))
 		case *reader.Stream:
 			// an embedded CMap is "Custom" whatever it calls itself
 		}
@@ -690,9 +755,9 @@ func (w *fontWalker) describe(fd reader.Dict) fontEntry {
 	if base == "" {
 		e.Name = "[none]"
 	} else {
-		e.Name = escapeText(base)
+		e.Name = w.show(base)
 	}
-	e.Encoding = escapeText(e.Encoding)
+	e.Encoding = w.show(e.Encoding)
 	// poppler falls back to StandardEncoding for a Type 1 font that brings
 	// no program and names no encoding.
 	if e.Encoding == "Builtin" && e.Emb && sub == "TrueType" {
@@ -716,7 +781,7 @@ func (w *fontWalker) describe(fd reader.Dict) fontEntry {
 func (w *fontWalker) encoding(o reader.Object) string {
 	switch enc := w.obj(o).(type) {
 	case reader.Name:
-		return strings.TrimSuffix(string(enc), "Encoding")
+		return strings.TrimSuffix(w.keep(string(enc)), "Encoding")
 	case reader.Dict:
 		if arr, ok := w.obj(enc.Get("Differences")).(reader.Array); ok && len(arr) > 0 {
 			return "Custom"

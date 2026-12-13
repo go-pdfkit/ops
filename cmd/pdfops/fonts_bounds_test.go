@@ -316,6 +316,17 @@ func TestEveryFontBoundSetsTheError(t *testing.T) {
 	}
 }
 
+// callName is the name a call is made through: f(...) or x.f(...).
+func callName(c *ast.CallExpr) string {
+	switch f := c.Fun.(type) {
+	case *ast.Ident:
+		return f.Name
+	case *ast.SelectorExpr:
+		return f.Sel.Name
+	}
+	return ""
+}
+
 // TestEveryWalkLoopIsCharged is the second half of the gate, for the bound that
 // is ABSENT: a loop over a PDF container that nobody charged passes the check
 // above, because there is no `if` to inspect. In the walker every dictionary
@@ -330,15 +341,74 @@ func TestEveryWalkLoopIsCharged(t *testing.T) {
 	}
 	line := func(n ast.Node) int { return fset.Position(n.Pos()).Line }
 	charged := map[string]bool{"keys": true, "elems": true, "fontList": true}
-	ranged := 0
+	ranged, loops, keeps, rowsets := 0, 0, 0, 0
 	for _, d := range f.Decls {
 		fn, ok := d.(*ast.FuncDecl)
 		if !ok {
 			continue
 		}
 		walks := fn.Name.Name == "walkFonts" || fn.Recv != nil && strings.Contains(fmt.Sprint(fn.Recv.List[0].Type.(*ast.StarExpr).X), "fontWalker")
+		// The bytes a name carries are charged where the name is read: a
+		// string(...) conversion in the walker is an argument of w.keep, and
+		// escapeText is called by w.show only.
+		keptArg := map[ast.Node]bool{}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if c, isCall := n.(*ast.CallExpr); isCall && callName(c) == "keep" {
+				for _, a := range c.Args {
+					keptArg[a] = true
+				}
+			}
+			return true
+		})
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
 			switch s := n.(type) {
+			case *ast.AssignStmt:
+				// A name that reaches a row (what is kept, then written) comes
+				// from a literal, from keep (cut and charged) or from show (escaped
+				// once), or from base, which is a kept name.
+				if !walks || len(s.Lhs) != 1 || len(s.Rhs) != 1 {
+					return true
+				}
+				sel, isSel := s.Lhs[0].(*ast.SelectorExpr)
+				if !isSel || (sel.Sel.Name != "Name" && sel.Sel.Name != "Encoding") {
+					return true
+				}
+				ok := false
+				switch r := s.Rhs[0].(type) {
+				case *ast.BasicLit:
+					ok = true
+				case *ast.Ident:
+					ok = r.Name == "base"
+				case *ast.CallExpr:
+					n := callName(r)
+					ok = n == "keep" || n == "show" || n == "encoding"
+				}
+				if !ok {
+					t.Errorf("fonts.go:%d: a row's %s is set from something that is neither a literal, keep, show nor a kept base name", line(s), sel.Sel.Name)
+				}
+				rowsets++
+			case *ast.ForStmt:
+				// A counted loop over a PDF container escapes the range check:
+				// it must stop at the walk's error, or spend the budget itself.
+				if !walks {
+					return true
+				}
+				stops := false
+				if s.Cond != nil {
+					ast.Inspect(s.Cond, func(m ast.Node) bool {
+						if sel, isSel := m.(*ast.SelectorExpr); isSel && sel.Sel.Name == "err" {
+							stops = true
+						}
+						if c, isCall := m.(*ast.CallExpr); isCall && callName(c) == "charge" {
+							stops = true
+						}
+						return true
+					})
+				}
+				if !stops {
+					t.Errorf("fonts.go:%d: a for loop in %s that neither stops at w.err nor charges", line(s), fn.Name.Name)
+				}
+				loops++
 			case *ast.RangeStmt:
 				if !walks {
 					return true
@@ -354,7 +424,7 @@ func TestEveryWalkLoopIsCharged(t *testing.T) {
 				case *ast.Ident: // the walker's own rows, not a PDF container
 					ok = x.Name == "rows" || x.Name == "mine"
 				case *ast.SelectorExpr:
-					ok = x.Sel.Name == "rows"
+					ok = x.Sel.Name == "rows" || x.Sel.Name == "names" // names: the two a row keeps
 				}
 				if !ok {
 					t.Errorf("fonts.go:%d: a range in %s over something that is not charged (use w.keys, w.elems or w.fontList)", line(s), fn.Name.Name)
@@ -369,9 +439,27 @@ func TestEveryWalkLoopIsCharged(t *testing.T) {
 				if id, isID := s.Fun.(*ast.Ident); isID && id.Name == "sortedKeys" && fn.Name.Name != "keys" {
 					t.Errorf("fonts.go:%d: sortedKeys called from %s: only w.keys, which charges, may call it", line(s), fn.Name.Name)
 				}
+				if !walks {
+					return true
+				}
+				if id, isID := s.Fun.(*ast.Ident); isID && id.Name == "string" && !keptArg[s] {
+					t.Errorf("fonts.go:%d: a PDF name turned into a string in %s without w.keep, which cuts and charges it", line(s), fn.Name.Name)
+				}
+				if id, isID := s.Fun.(*ast.Ident); isID && id.Name == "escapeText" && fn.Name.Name != "show" {
+					t.Errorf("fonts.go:%d: escapeText called from %s: only w.show, which memoizes, may call it", line(s), fn.Name.Name)
+				}
+				if callName(s) == "keep" {
+					keeps++
+				}
 			}
 			return true
 		})
+	}
+	if rowsets < 5 {
+		t.Errorf("only %d assignments of a row name found: the gate would pass without holding it", rowsets)
+	}
+	if loops < 1 || keeps < 3 {
+		t.Errorf("%d for loops and %d keep calls found in the walker: the gate would pass without holding it", loops, keeps)
 	}
 	if ranged < 8 {
 		t.Errorf("only %d ranges found in the walker: the gate would pass without holding it", ranged)
