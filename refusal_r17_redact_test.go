@@ -20,6 +20,15 @@ func r17Deflate(b []byte) []byte {
 // through a flate content stream padded with `pad` spaces.
 func r17PaddedPicture(t *testing.T, pad int) []byte {
 	t.Helper()
+	return r17Picture(t, pad, true)
+}
+
+// r17Picture is r17PaddedPicture with the content stream Flate-compressed or
+// stored as it is. A stored stream costs the reader's decode budget nothing,
+// so a test that refuses every decode refuses the PICTURE only, and the one
+// thing standing between the redaction and a leak is the write's fail-closed.
+func r17Picture(t *testing.T, pad int, flateContent bool) []byte {
+	t.Helper()
 	wr := reader.NewWriter("1.7")
 	pagesRef := wr.Reserve()
 	im := wr.Add(&reader.Stream{Dict: reader.Dict{"Type": reader.Name("XObject"),
@@ -27,10 +36,13 @@ func r17PaddedPicture(t *testing.T, pad int) []byte {
 		"BitsPerComponent": reader.Integer(8), "ColorSpace": reader.Name("DeviceGray"),
 		"Filter": reader.Name("FlateDecode")}, Raw: r17Deflate(bytes.Repeat([]byte{0xAA}, 64*64))})
 	body := append([]byte("q 200 0 0 200 0 0 cm /Im1 Do Q\n"), bytes.Repeat([]byte(" "), pad)...)
+	contents := &reader.Stream{Dict: reader.Dict{}, Raw: body}
+	if flateContent {
+		contents = &reader.Stream{Dict: reader.Dict{"Filter": reader.Name("FlateDecode")}, Raw: r17Deflate(body)}
+	}
 	page := wr.Add(reader.Dict{"Type": reader.Name("Page"), "Parent": pagesRef,
 		"Resources": reader.Dict{"XObject": reader.Dict{"Im1": im}},
-		"Contents": wr.Add(&reader.Stream{Dict: reader.Dict{"Filter": reader.Name("FlateDecode")},
-			Raw: r17Deflate(body)})})
+		"Contents":  wr.Add(contents)})
 	wr.Put(pagesRef, reader.Dict{"Type": reader.Name("Pages"), "Kids": reader.Array{page},
 		"Count":    reader.Integer(1),
 		"MediaBox": reader.Array{reader.Integer(0), reader.Integer(0), reader.Integer(200), reader.Integer(200)}})
@@ -102,8 +114,12 @@ func refuseAll(d *Doc) {
 
 // The deterministic form of the sweep: Redact succeeds, THEN the reader refuses
 // every decode. The write must fail closed, with no output at all.
+//
+// ⛔ THE CONTENT STREAM IS STORED, NOT FLATE: with a Flate one, refusing every
+// decode also refuses the content, the redaction fails there, and the test
+// passed with the picture's own fail-closed (write.go, plannedImages) deleted.
 func TestZZR17RedactedPictureFailsClosedAtTheWrite(t *testing.T) {
-	d, err := Open(r17PaddedPicture(t, 0))
+	d, err := Open(r17Picture(t, 0, false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,10 +129,13 @@ func TestZZR17RedactedPictureFailsClosedAtTheWrite(t *testing.T) {
 	refuseAll(d)
 	out, werr := d.Bytes()
 	if werr == nil {
-		kept, _ := r17Samples(t, out)
-		t.Fatalf("a redacted picture was written with err=nil (%d original samples in it)", kept)
-	}
-	if out != nil {
+		// Measured in the BYTES: extractImages is refused too, under refuseAll,
+		// and counts nothing in a picture it cannot decode.
+		// Nothing can be blanked that cannot be decoded, so the only right answer
+		// to a reader that refuses the picture is no file at all.
+		raw, inflated := r18Holds(out, string(bytes.Repeat([]byte{0xAA}, 64)))
+		t.Fatalf("a redacted picture the reader refuses was written with err=nil (original samples: raw=%v inflated=%v)", raw, inflated)
+	} else if out != nil {
 		t.Errorf("%d bytes were returned beside the error", len(out))
 	}
 	// And the same document under the shipped budget writes blanked.

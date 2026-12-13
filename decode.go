@@ -12,9 +12,14 @@ func decodeWithin(src *reader.Document, s *reader.Stream, limit int64) ([]byte, 
 	if limit < 1 {
 		return nil, "", reader.ErrOverBudget
 	}
-	b := src.DecodeBudget()
-	if b.Limit < 1 || limit < b.Limit {
-		b.Limit = limit
+	// ⛔ THROUGH THE DOCUMENT, NEVER THE PACKAGE-LEVEL DECODER. reader.DecodeBudgeted
+	// took the document's per-filter limit and hook but not its DELIVERY CEILING,
+	// so every picture planned here was decoded beside the ceiling (a 42 KB file,
+	// 20 GB). Document.DecodeStreamRecoveringLimit charges what it yields to
+	// the ceiling and a refusal comes back as Recovered with its Cause.
+	dec := src.DecodeStreamRecoveringLimit(s, limit)
+	if dec.Recovered {
+		return nil, "", dec.Cause
 	}
-	return reader.DecodeBudgeted(s.Dict, s.Raw, src.Get, b)
+	return dec.Data, dec.Image, nil
 }

@@ -485,7 +485,11 @@ func (d *Doc) rewrittenContent(p Page) (out []byte, rewritten bool, err error) {
 	}
 	if p.recolour != nil {
 		var unreached int
-		content, unreached = recolourContent(content, *p.recolour)
+		var rerr error
+		content, unreached, rerr = recolourIn(p.src, content, *p.recolour)
+		if rerr != nil {
+			return nil, false, fmt.Errorf("ops: page %d was to be recoloured and its content passed the document's budget: %w", p.number, rerr)
+		}
 		d.unreached += unreached
 	}
 	return content, true, nil

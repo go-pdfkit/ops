@@ -47,6 +47,9 @@ func runTables(c *context, args []string) error {
 	}
 	var found []extract.Table
 	var unread []int
+	// One operation over every page asked for: the delivery ceiling is a
+	// document's, not each page's.
+	defer src.HoldOperation()()
 	for _, page := range pages {
 		tables, err := extract.Tables(src, page)
 		if err != nil {

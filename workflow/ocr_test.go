@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"image/png"
+	"math/rand"
 	"strings"
 	"testing"
 	"time"
@@ -58,7 +59,18 @@ func scan(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	var pngBytes bytes.Buffer
-	if err := png.Encode(&pngBytes, imageops.AsRGBA(img)); err != nil {
+	// Paper noise, as a real scan has: a clean synthetic page compresses so far
+	// that the reader's delivery ceiling (32 times the file plus 8 MiB) refuses
+	// its picture.
+	rgba := imageops.AsRGBA(img)
+	rng := rand.New(rand.NewSource(1))
+	for i := 0; i+3 < len(rgba.Pix); i += 4 {
+		if rgba.Pix[i] >= 0xf0 {
+			v := 0xe0 | uint8(rng.Intn(32))
+			rgba.Pix[i], rgba.Pix[i+1], rgba.Pix[i+2] = v, v, v
+		}
+	}
+	if err := png.Encode(&pngBytes, rgba); err != nil {
 		t.Fatal(err)
 	}
 	p := ops.New()

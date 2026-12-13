@@ -325,6 +325,16 @@ func (d *Doc) asForm(w *reader.Writer, p Page) reader.Ref {
 	default:
 		page, _ := p.src.Page(p.number)
 		box = d.sourceBox(p)
+		if p.rewroteContent() {
+			// ⛔⛔ A PAGE WITH A PENDING REWRITE IS NEVER PACKED FROM ITS SOURCE. The
+			// default arm below reads the page's ORIGINAL stream, and a redacted page
+			// composed by NUp, Booklet, Poster, Divide, Overlay or Underlay was
+			// written with the words the redaction had promised to remove, and
+			// no error (published in v0.45.1). One accessor answers for every
+			// consumer of a page's content: see [Doc.rewrittenForm].
+			content, extra["Resources"] = d.rewrittenForm(w, p, page)
+			break
+		}
 		// ⛔ PAGES THAT SHARE ONE CONTENT STREAM SHARE ONE FORM. The key above is
 		// the page's NUMBER, so a file whose N pages all name the same stream
 		// decoded it N times and deflated it N times (35 KB of file, 9.4 GB of
@@ -384,6 +394,48 @@ func (d *Doc) asForm(w *reader.Writer, p Page) reader.Ref {
 	return ref
 }
 
+// rewrittenForm is the content and the resources of a borrowed page that carries
+// a redaction, a recolouring, a text replacement or an outlining, for the form
+// that draws it inside another page. It is the composing verbs' counterpart of
+// what buildBorrowedPage does for a page written on its own, and it never reads
+// the page's original stream or original pictures when a redaction is pending:
+// a rewrite that fails fails the write (redactErr) and leaves the form empty.
+func (d *Doc) rewrittenForm(w *reader.Writer, p Page, page reader.Dict) ([]byte, reader.Dict) {
+	out, rewritten, err := d.rewrittenContent(p)
+	d.outlineRes = nil
+	if p.outline && err == nil {
+		var oerr error
+		out, d.outlineRes, oerr = d.outlinedPage(w, p, page)
+		if oerr != nil {
+			err, d.outlineRes = oerr, nil
+		} else {
+			rewritten = true
+		}
+	}
+	imgs, ierr := d.plannedImages(&p, p.redactions)
+	err = errors.Join(err, ierr)
+	if err != nil {
+		d.redactErr = errors.Join(d.redactErr, err)
+		return nil, reader.Dict{}
+	}
+	if !rewritten {
+		// A recolouring that could not be applied leaves the page as it was; a
+		// redaction never gets here (it is rewritten, or it is an error).
+		var cerr error
+		out, cerr = pageContent(p.src, p.number)
+		if cerr != nil {
+			d.redactErr = errors.Join(d.redactErr, fmt.Errorf("ops: page %d could not be read: %w", p.number, cerr))
+			return nil, reader.Dict{}
+		}
+	}
+	res := d.borrowedResources(w, p, page, imgs)
+	d.outlineRes = nil
+	if len(p.redactions) > 0 {
+		out = append(append(append([]byte("q\n"), out...), "\nQ\n"...), redactionFill(p.redactions)...)
+	}
+	return out, res
+}
+
 // packsMade counts the content streams decoded and compressed for a form: a test
 // reads it to tell one pack per distinct stream from one per form.
 var packsMade atomic.Int64
@@ -423,7 +475,7 @@ func formKey(p Page) (string, bool) {
 	// it, so two pages of the same source — one signed, one not — would share
 	// one form and the signature would appear on both, or on neither.
 	if p.src == nil || p.tiles != nil || p.picture != nil || p.blank ||
-		len(p.marks) > 0 || len(p.pictures) > 0 {
+		len(p.marks) > 0 || len(p.pictures) > 0 || p.rewroteContent() {
 		return "", false
 	}
 	return fmt.Sprintf("%p|%d|%d|%v|%v", p.src, p.number, p.rotate, p.media, p.crop), true

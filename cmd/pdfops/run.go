@@ -1038,6 +1038,8 @@ func writeTextJSON(c *context, src *reader.Document, pages []int, layout bool) e
 	// An empty result is `[]`, never `null`: a caller testing the length of
 	// what came back should not have to test for nothing first.
 	out := []jsonRun{}
+	// One ceiling for the whole reading, not one per page.
+	defer src.HoldOperation()()
 	for _, page := range pages {
 		if layout {
 			runs, err := extract.Runs(src, page)
@@ -1096,6 +1098,9 @@ func runImages(c *context, args []string) error {
 	if err != nil {
 		return err
 	}
+	// One operation over every page asked for: the delivery ceiling is a
+	// document's, not each page's.
+	defer src.HoldOperation()()
 	dir := fs.Arg(1)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

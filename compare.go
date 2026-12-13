@@ -137,6 +137,11 @@ func Compare(before, after []byte) ([]PagePair, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ops: the later document could not be read: %w", err)
 	}
+	// One operation over both documents, the picture marks of the pairing
+	// included: the delivery ceiling is a document's, and the words of every
+	// page are read under their own hold that ends before the pictures are.
+	defer was.HoldOperation()()
+	defer now.HoldOperation()()
 	wasWords, err := wordsOfEveryPage(was, "earlier")
 	if err != nil {
 		return nil, err

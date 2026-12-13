@@ -27,11 +27,21 @@ import (
 func (d *Doc) beginOperation() (end func()) {
 	var ends []func()
 	seen := map[*reader.Document]bool{}
-	for _, p := range d.pages {
+	// A composed page (NUp, Booklet, Overlay...) reads the pages it places, and
+	// those are sources too: held with the rest, or the ceiling of a document
+	// that was composed is a lifetime sum again.
+	var hold func(p Page)
+	hold = func(p Page) {
 		if p.src != nil && !seen[p.src] {
 			seen[p.src] = true
 			ends = append(ends, p.src.HoldOperation())
 		}
+		for _, t := range p.tiles {
+			hold(t.from)
+		}
+	}
+	for _, p := range d.pages {
+		hold(p)
 	}
 	return func() {
 		for _, e := range ends {

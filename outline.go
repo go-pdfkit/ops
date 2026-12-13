@@ -312,10 +312,15 @@ func (o *outliner) rewrite(data []byte, res reader.Dict, depth int) ([]byte, rea
 	c := &textRun{o: o, data: data, res: res, xobj: xobj, depth: depth,
 		cur: textState{tz: 1}, fonts: map[reader.Name]*render.GlyphFont{}, fontRefs: map[reader.Name]int{}, fontDicts: map[reader.Name]uintptr{}}
 	c.tm, c.tlm, c.cmAcc = identity, identity, identity
-	scan := reader.NewContentScanner(data)
+	scan := o.src.ContentScanner(data)
 	for {
 		op, ok := scan.Next()
 		if !ok {
+			// Only the budget's refusal: a malformed token still ends a scan
+			// the way it always has (the page is read as far as it parses).
+			if err := scan.Err(); errors.Is(err, reader.ErrOverBudget) {
+				return nil, nil, fmt.Errorf("%w: the content to outline passed the document's budget: %w", ErrOutlineTooLarge, err)
+			}
 			break
 		}
 		before := len(c.edits)
@@ -1237,10 +1242,13 @@ func (o *outliner) type3Form(f *render.GlyphFont, proc *reader.Stream, key type3
 	var edits []contentEdit
 	bbox := [4]float64{-2000, -2000, 2000, 2000}
 	shape := false
-	scan := reader.NewContentScanner(data)
+	scan := o.src.ContentScanner(data)
 	for {
 		op, ok := scan.Next()
 		if !ok {
+			if err := scan.Err(); errors.Is(err, reader.ErrOverBudget) {
+				return reader.Ref{}, fmt.Errorf("%w: a Type 3 glyph passed the document's budget: %w", ErrOutlineTooLarge, err)
+			}
 			break
 		}
 		switch {
