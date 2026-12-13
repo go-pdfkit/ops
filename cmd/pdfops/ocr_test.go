@@ -5,7 +5,6 @@ import (
 	stdcontext "context"
 	"errors"
 	"image/png"
-	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,18 +39,9 @@ func scanFixture(t *testing.T) string {
 		t.Fatal(err)
 	}
 	var pngBytes bytes.Buffer
-	// A real scan carries sensor noise, which is what keeps it from compressing
-	// a thousand to one: a clean synthetic page that does is a bomb to the
-	// reader's delivery ceiling (32 times the file plus 8 MiB), and is refused.
-	rgba := imageops.AsRGBA(img)
-	rng := rand.New(rand.NewSource(1))
-	for i := 0; i+3 < len(rgba.Pix); i += 4 {
-		if rgba.Pix[i] >= 0xf0 { // paper only: the ink is left as drawn
-			v := 0xe0 | uint8(rng.Intn(32))
-			rgba.Pix[i], rgba.Pix[i+1], rgba.Pix[i+2] = v, v, v
-		}
-	}
-	if err := png.Encode(&pngBytes, rgba); err != nil {
+	// Clean, noise-free paper: a scan of a sparse page compresses far past 32:1,
+	// and the reader's delivery ceiling must still accept it.
+	if err := png.Encode(&pngBytes, imageops.AsRGBA(img)); err != nil {
 		t.Fatal(err)
 	}
 	p := ops.New()
