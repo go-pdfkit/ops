@@ -232,14 +232,14 @@ const (
 	// (implementation limits) gives 127 as the longest name; PDF is not
 	// obliged to honour it, so a longer name is cut to that and ends in
 	// a cut tag, visibly, rather than refused: one odd font must not hide
-	// the others. The tag is cutSep and the first 8 bytes (16 hex digits) of
+	// the others. The tag is cutSep and the first 16 bytes (32 hex digits, 128 bits) of
 	// the SHA-256 of the FULL name, so two names that share their prefix stay
 	// two names. It prints as \cut:<hex>, which no escaped name can spell
 	// (escapeText turns every backslash into two, and every name that merely
 	// looks like a tag is tagged again).
 	maxNameBytes = 127
 	cutSep       = "\x00cut:"
-	cutHex       = 16
+	cutHex       = 32
 	cutTag       = len(cutSep) + cutHex
 
 	// maxFontTextBytes bounds the name bytes read over the whole walk and
@@ -383,13 +383,28 @@ func (w *fontWalker) dict(o reader.Object) reader.Dict {
 	return nil
 }
 
-// name reads a name entry, cut to maxNameBytes by keep. TestEveryWalkLoopIsCharged
-// holds, by type, that a value of a reader type does not become a string in the
-// walker except as the argument of keep, and is not handed to a call outside
-// the walker and the reader package (fmt, strings, a Builder, String()).
+// name reads a name entry, cut to maxNameBytes by keep.
+// TestNoReaderValueBecomesTextOutsideKeep holds, by the type of every
+// expression in the functions of fonts.go (and of nothing else: other files
+// of the package read names for other verbs), that an expression of type
+// reader.Name or reader.String (or one holding them) occurs only in nameTrim,
+// keys and sortedKeys, as a map index, as a constant, or as the operand of a
+// range; that no reader value is boxed into an interface of another package
+// by an argument, assignment, return or literal; that a reader value is an
+// argument only of a builtin, a function declared in fonts.go, a walker or
+// reader method, or a reader function; and that String is not called on one.
+// It does not hold the functions it exempts, nor a name that reaches the
+// output without a reader type.
 func (w *fontWalker) name(o reader.Object) string {
+	return w.nameTrim(o, "")
+}
+
+// nameTrim reads a name entry, takes suffix off its end and then cuts it with
+// keep: every string the walk shows passes through keep LAST, so a tag in a
+// name is never read as the tag keep writes.
+func (w *fontWalker) nameTrim(o reader.Object, suffix string) string {
 	n, _ := w.obj(o).(reader.Name) // not a name: the empty one
-	return w.keep(string(n))
+	return w.keep(strings.TrimSuffix(string(n), suffix))
 }
 
 // isCut says that s ends in a cut tag.
@@ -404,7 +419,10 @@ func isCut(s string) bool {
 
 // keep cuts a name to maxNameBytes and ends it in the cut tag, and charges the
 // bytes read: all of them, since the tag hashes the full name. A name that
-// merely looks like a tag is tagged too, so a tag is never forged.
+// merely looks like a tag is tagged too. The one edit the walk makes to a name,
+// the "Encoding" suffix, is made BEFORE keep, in nameTrim;
+// TestAForgedTagInTheEncodingColumnIsRetagged feeds it the forged inputs.
+// Nothing gates that no other edit follows keep.
 func (w *fontWalker) keep(s string) string {
 	read := len(s)
 	if len(s) > maxNameBytes || isCut(s) {
@@ -745,9 +763,9 @@ func (w *fontWalker) describe(fd reader.Dict) fontEntry {
 			e.Type = "unknown"
 		}
 		e.Encoding = "Custom"
-		switch enc := w.obj(fd.Get("Encoding")).(type) {
+		switch w.obj(fd.Get("Encoding")).(type) {
 		case reader.Name:
-			e.Encoding = w.keep(string(enc))
+			e.Encoding = w.name(fd.Get("Encoding"))
 		case *reader.Stream:
 			// an embedded CMap is "Custom" whatever it calls itself
 		}
@@ -769,13 +787,13 @@ func (w *fontWalker) describe(fd reader.Dict) fontEntry {
 		}
 	}
 	e.Emb = sub == "Type3"
-	for _, k := range []reader.Name{"FontFile", "FontFile2", "FontFile3"} {
-		s, ok := w.obj(desc.Get(k)).(*reader.Stream)
+	for i, f := range [3]reader.Object{desc.Get("FontFile"), desc.Get("FontFile2"), desc.Get("FontFile3")} {
+		s, ok := w.obj(f).(*reader.Stream)
 		if !ok {
 			continue
 		}
 		e.Emb = true
-		if k != "FontFile3" {
+		if i != 2 { // only FontFile3 names its program's kind
 			continue
 		}
 		switch w.name(s.Dict.Get("Subtype")) {
@@ -829,13 +847,13 @@ func (w *fontWalker) describe(fd reader.Dict) fontEntry {
 func (w *fontWalker) encoding(o reader.Object) string {
 	switch enc := w.obj(o).(type) {
 	case reader.Name:
-		return strings.TrimSuffix(w.keep(string(enc)), "Encoding")
+		return w.nameTrim(o, "Encoding")
 	case reader.Dict:
 		if arr, ok := w.obj(enc.Get("Differences")).(reader.Array); ok && len(arr) > 0 {
 			return "Custom"
 		}
-		if b := w.name(enc.Get("BaseEncoding")); b != "" {
-			return strings.TrimSuffix(b, "Encoding")
+		if b := w.nameTrim(enc.Get("BaseEncoding"), "Encoding"); b != "" {
+			return b
 		}
 	}
 	return "Builtin"

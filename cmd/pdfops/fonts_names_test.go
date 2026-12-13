@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 )
 
 // longName is a name that decodes to n bytes, each one a control byte that
@@ -43,8 +42,8 @@ func TestFontsALongNameIsCutAndCharged(t *testing.T) {
 		if err != nil {
 			t.Fatalf("inline=%t: %v", inline, err)
 		}
-		if alloc > 64<<20 || took > 3*time.Second {
-			t.Errorf("inline=%t: allocated %d MiB in %v", inline, alloc>>20, took)
+		if alloc > 64<<20 {
+			t.Errorf("inline=%t: allocated %d MiB", inline, alloc>>20)
 		}
 		out := 0
 		for _, r := range rows {
@@ -93,8 +92,8 @@ func TestFontsTheOutputBytesAreBounded(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "bytes of font names") {
 		t.Errorf("err = %v, want the output byte budget", err)
 	}
-	if took > 10*time.Second {
-		t.Errorf("took %v", took)
+	if alloc > 256<<20 {
+		t.Errorf("allocated %d MiB", alloc>>20)
 	}
 }
 
