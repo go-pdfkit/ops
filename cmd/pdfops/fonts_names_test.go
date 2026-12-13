@@ -49,7 +49,7 @@ func TestFontsALongNameIsCutAndCharged(t *testing.T) {
 		out := 0
 		for _, r := range rows {
 			out += len(r.Name)
-			if !strings.Contains(r.Name, nameMarker) || len(r.Name) > 4*maxNameBytes {
+			if !strings.Contains(r.Name, `\cut:`) || len(r.Name) > 4*maxNameBytes {
 				t.Errorf("inline=%t: name %d bytes %q: not cut with its marker", inline, len(r.Name), r.Name[:20])
 			}
 		}
@@ -102,7 +102,7 @@ func TestFontsTheOutputBytesAreBounded(t *testing.T) {
 // maxFontRows of them.
 func TestFontsKeepAndShowAreBounded(t *testing.T) {
 	w := &fontWalker{escaped: map[string]string{}, read: maxFontTextBytes}
-	if got := w.keep(strings.Repeat("a", 500)); len(got) != maxNameBytes || !strings.HasSuffix(got, nameMarker) {
+	if got := w.keep(strings.Repeat("a", 500)); len(got) != maxNameBytes || !isCut(got) {
 		t.Errorf("keep = %q", got)
 	}
 	if w.err == nil {

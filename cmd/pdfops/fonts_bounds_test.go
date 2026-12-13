@@ -445,8 +445,8 @@ func TestEveryWalkLoopIsCharged(t *testing.T) {
 				if id, isID := s.Fun.(*ast.Ident); isID && id.Name == "string" && !keptArg[s] {
 					t.Errorf("fonts.go:%d: a PDF name turned into a string in %s without w.keep, which cuts and charges it", line(s), fn.Name.Name)
 				}
-				if id, isID := s.Fun.(*ast.Ident); isID && id.Name == "escapeText" && fn.Name.Name != "show" {
-					t.Errorf("fonts.go:%d: escapeText called from %s: only w.show, which memoizes, may call it", line(s), fn.Name.Name)
+				if id, isID := s.Fun.(*ast.Ident); isID && (id.Name == "escapeText" || id.Name == "showText") && fn.Name.Name != "show" {
+					t.Errorf("fonts.go:%d: %s called from %s: only w.show, which memoizes, may call it", line(s), id.Name, fn.Name.Name)
 				}
 				if callName(s) == "keep" {
 					keeps++

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -107,11 +109,15 @@ func expandPDFs(args []string) []string {
 // that is not UTF-8) becomes \xNN or \uNNNN. A PDF name carries any byte
 // through #xx, so unescaped it writes escape sequences to the reader's
 // terminal and forges rows, columns and lines. One helper, every text output.
+// The backslash is escaped too (\\), so that the encoding is injective: a name
+// that spells \x20 is not the name that holds a space.
 func escapeText(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); {
 		r, n := utf8.DecodeRuneInString(s[i:])
 		switch {
+		case r == '\\':
+			b.WriteString(`\\`)
 		case r == utf8.RuneError && n == 1:
 			fmt.Fprintf(&b, `\x%02x`, s[i])
 		case unicode.IsPrint(r):
@@ -197,7 +203,7 @@ func fontNames(fonts []fontEntry) []string {
 				n = n[7:]
 			}
 			// A space would split the name inside the -set line.
-			set[strings.ReplaceAll(escapeText(n), " ", `\x20`)] = true
+			set[strings.ReplaceAll(showText(n), " ", `\x20`)] = true
 		}
 	}
 	out := make([]string, 0, len(set))
@@ -225,10 +231,16 @@ const (
 	// maxNameBytes is the longest name the walk keeps. ISO 32000 Annex C
 	// (implementation limits) gives 127 as the longest name; PDF is not
 	// obliged to honour it, so a longer name is cut to that and ends in
-	// nameMarker, visibly, rather than refused: one odd font must not hide
-	// the others. The listing says "(cut)" instead of lying.
+	// a cut tag, visibly, rather than refused: one odd font must not hide
+	// the others. The tag is cutSep and the first 8 bytes (16 hex digits) of
+	// the SHA-256 of the FULL name, so two names that share their prefix stay
+	// two names. It prints as \cut:<hex>, which no escaped name can spell
+	// (escapeText turns every backslash into two, and every name that merely
+	// looks like a tag is tagged again).
 	maxNameBytes = 127
-	nameMarker   = "...(cut)"
+	cutSep       = "\x00cut:"
+	cutHex       = 16
+	cutTag       = len(cutSep) + cutHex
 
 	// maxFontTextBytes bounds the name bytes read over the whole walk and
 	// maxFontOutBytes the bytes the rows keep, which is the output: rows x
@@ -371,23 +383,61 @@ func (w *fontWalker) dict(o reader.Object) reader.Dict {
 	return nil
 }
 
-// name reads a name entry, cut to maxNameBytes. It is the ONLY place a PDF
-// name becomes a string of the walk (a gate holds that), and keep is the only
-// place the bytes read are charged.
+// name reads a name entry, cut to maxNameBytes by keep. TestEveryWalkLoopIsCharged
+// holds, by type, that a value of a reader type does not become a string in the
+// walker except as the argument of keep, and is not handed to a call outside
+// the walker and the reader package (fmt, strings, a Builder, String()).
 func (w *fontWalker) name(o reader.Object) string {
 	n, _ := w.obj(o).(reader.Name) // not a name: the empty one
 	return w.keep(string(n))
 }
 
-// keep cuts a name to maxNameBytes, marks the cut, and charges the bytes read.
-func (w *fontWalker) keep(s string) string {
-	if len(s) > maxNameBytes {
-		s = s[:maxNameBytes-len(nameMarker)] + nameMarker
+// isCut says that s ends in a cut tag.
+func isCut(s string) bool {
+	if len(s) < cutTag || s[len(s)-cutTag:len(s)-cutHex] != cutSep {
+		return false
 	}
-	if w.read += len(s); w.read > maxFontTextBytes && w.err == nil {
+	_, err := hex.DecodeString(s[len(s)-cutHex:])
+	return err == nil
+}
+
+// keep cuts a name to maxNameBytes and ends it in the cut tag, and charges the
+// bytes read: all of them, since the tag hashes the full name. A name that
+// merely looks like a tag is tagged too, so a tag is never forged.
+func (w *fontWalker) keep(s string) string {
+	read := len(s)
+	if len(s) > maxNameBytes || isCut(s) {
+		tag := tagOf(s)
+		if len(s) > maxNameBytes-cutTag {
+			s = s[:maxNameBytes-cutTag]
+		}
+		s += cutSep + tag
+	}
+	if w.read += read; w.read > maxFontTextBytes && w.err == nil {
 		w.err = fmt.Errorf("more than %d bytes of names read: giving up", maxFontTextBytes)
 	}
 	return s
+}
+
+// tagOf is the hex of the first bytes of the SHA-256 of s, hashed in blocks so
+// that a name of any length is not copied.
+func tagOf(s string) string {
+	h := sha256.New()
+	var buf [4096]byte
+	for len(s) > 0 {
+		n := copy(buf[:], s)
+		h.Write(buf[:n])
+		s = s[n:]
+	}
+	return hex.EncodeToString(h.Sum(nil)[:cutHex/2])
+}
+
+// showText escapes a kept name for printing: a cut tag prints as \cut:<hex>.
+func showText(s string) string {
+	if isCut(s) {
+		return escapeText(s[:len(s)-cutTag]) + `\cut:` + s[len(s)-cutHex:]
+	}
+	return escapeText(s)
 }
 
 // show escapes a kept name for printing, once per distinct name (the name is
@@ -396,7 +446,7 @@ func (w *fontWalker) show(s string) string {
 	if e, ok := w.escaped[s]; ok {
 		return e
 	}
-	e := escapeText(s)
+	e := showText(s)
 	if len(w.escaped) < maxEscapes {
 		w.escaped[s] = e
 	}
