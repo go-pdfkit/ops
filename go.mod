@@ -14,11 +14,11 @@ require (
 	github.com/go-opentype/fonts v0.14.0
 	github.com/go-opentype/opentype v0.27.0
 	github.com/go-pdfkit/document v0.2.0
-	github.com/go-pdfkit/extract v0.11.2-0.20261210211141-31f2253e4b91
+	github.com/go-pdfkit/extract v0.11.2-0.20261213003723-b44893db8149
 	github.com/go-pdfkit/forms v0.6.0
-	github.com/go-pdfkit/pdffont v0.4.1-0.20261210211141-093a812d0418
-	github.com/go-pdfkit/reader v0.22.1-0.20261212230217-c6cf4f11b94f
-	github.com/go-pdfkit/render v0.71.1-0.20261210212818-ba85f3324bab
+	github.com/go-pdfkit/pdffont v0.4.1-0.20261213003658-0fa2e7c28cdf
+	github.com/go-pdfkit/reader v0.22.1-0.20261213003618-756a3fca5044
+	github.com/go-pdfkit/render v0.71.1-0.20261213003805-ccaeee09a201
 	github.com/go-pdfkit/xfa v0.22.0
 	github.com/go-richdoc/markdown v0.13.0
 	github.com/go-richdoc/richdoc v0.10.0
