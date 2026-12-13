@@ -1,6 +1,13 @@
 package ops
 
-import "github.com/go-pdfkit/reader"
+import (
+	"errors"
+
+	"github.com/go-pdfkit/reader"
+)
+
+// errFormTooLarge says the /AcroForm field tree was larger than can be read.
+var errFormTooLarge = errors.New("ops: the /AcroForm field tree is larger than can be read")
 
 // A document is more than its pages. Its catalogue says what language it is
 // in, whether its structure has been marked up for a screen reader, how a
@@ -209,6 +216,12 @@ func (d *Doc) keepForm(w *reader.Writer, src *reader.Document, catalog reader.Di
 			list = append(list, ref)
 		}
 	}
+	if budget < 0 {
+		// ⛔ A walk that ran out of budget has kept a PART of the form, and a
+		// rewrite built from a part drops the fields it did not reach while the
+		// widgets stay on the page. The write fails instead.
+		d.redactErr = errors.Join(d.redactErr, errFormTooLarge)
+	}
 	if len(list) == 0 {
 		return nil
 	}
@@ -228,7 +241,12 @@ const maxFieldDepth = 32
 func (d *Doc) keepField(w *reader.Writer, src *reader.Document, entry reader.Object, kept *keptAnnots, parent reader.Ref, depth int, budget *int) (reader.Ref, bool) {
 	// ⛔ Visits are bounded as well as depth: a field naming the next one many
 	// times is read once per name, not once.
-	if depth > maxFieldDepth || !spendTree(budget) {
+	if depth > maxFieldDepth {
+		return reader.Ref{}, false
+	}
+	if !spendTree(budget) {
+		// Marks the walk as cut short: the caller turns it into an error.
+		*budget = -1
 		return reader.Ref{}, false
 	}
 	if ref, ok := kept.find(src, entry); ok {
