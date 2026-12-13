@@ -2,6 +2,7 @@ package ops
 
 import (
 	"bytes"
+	"reflect"
 	"slices"
 	"sort"
 
@@ -26,6 +27,14 @@ import (
 // maxStructDepth bounds the walk of a structure tree. Deeper than this is a
 // file playing games rather than a document with a shape.
 const maxStructDepth = 64
+
+// What the structure walks charge the writer's budget, in units that stand for
+// bytes of memory: an element or an object followed costs about as much as the
+// dictionary it makes, and a slot of a mark array as much as one null.
+const (
+	structVisit = 512
+	structSlot  = 64
+)
 
 // maxMarksPerPage bounds the array that maps a page's marks back to the
 // elements that own them. The array is indexed by mark number and real files
@@ -95,7 +104,15 @@ type structRebuild struct {
 	floor int64
 	// reach[page] is the objects one page draws, worked out only when a mark
 	// inside one of them has to be placed.
-	reach map[int]map[int]bool
+	reach map[int][]map[int]bool
+	// roots[num] is what the object with that number reaches, worked out once
+	// however many pages draw it.
+	roots map[int]map[int]bool
+	// direct is the elements written inside their parent that were visited,
+	// told apart by the dictionary they are: a reference is seen by its number,
+	// and an element with none could be reached again and again through a
+	// shared array.
+	direct map[uintptr]bool
 	// owner[annot] is the element that stands for one surviving annotation.
 	owner map[reader.Ref]reader.Ref
 	// ids are the identifiers of the elements that survived.
@@ -123,7 +140,9 @@ func (d *Doc) keepStructure(w *reader.Writer, src *reader.Document, catalog read
 		at:      map[int]builtPage{},
 		marks:   map[int]map[int64]reader.Ref{},
 		streams: map[int64]map[int64]reader.Ref{},
-		reach:   map[int]map[int]bool{},
+		reach:   map[int][]map[int]bool{},
+		roots:   map[int]map[int]bool{},
+		direct:  map[uintptr]bool{},
 		owner:   map[reader.Ref]reader.Ref{},
 		seen:    map[int]bool{},
 	}
@@ -190,7 +209,7 @@ func (s *structRebuild) top(root reader.Dict) reader.Array {
 // page it is on coming in, which it may have inherited from an element above
 // it.
 func (s *structRebuild) element(o reader.Object, parent reader.Ref, page, depth int) (reader.Ref, int, bool) {
-	if depth > maxStructDepth {
+	if depth > maxStructDepth || !s.w.Spend(structVisit) {
 		return reader.Ref{}, 0, false
 	}
 	if ref, ok := o.(reader.Ref); ok {
@@ -198,6 +217,15 @@ func (s *structRebuild) element(o reader.Object, parent reader.Ref, page, depth 
 			return reader.Ref{}, 0, false
 		}
 		s.seen[ref.Num] = true
+	} else if d, ok := o.(reader.Dict); ok && guards.direct {
+		// ⛔ A direct element is visited once too: a shared array of them,
+		// each pointing back at the array, fans out as two to the power of
+		// the levels when only references are remembered.
+		id := reflect.ValueOf(d).Pointer()
+		if s.direct[id] {
+			return reader.Ref{}, 0, false
+		}
+		s.direct[id] = true
 	}
 	elem, ok := resolveDict(s.src, o)
 	if !ok {
@@ -453,15 +481,33 @@ func (s *structRebuild) anyOutlined() bool {
 // reaches reports whether a page draws the object with the given number: its
 // content, and everything the resources it draws with name.
 func (s *structRebuild) reaches(page, num int) bool {
-	set, ok := s.reach[page]
+	sets, ok := s.reach[page]
 	if !ok {
-		set = map[int]bool{}
 		src, _ := s.src.Page(page)
-		s.follow(src.Get("Contents"), set, 0)
-		s.follow(src.Get("Resources"), set, 0)
-		s.reach[page] = set
+		sets = []map[int]bool{s.reachOf(src.Get("Contents")), s.reachOf(src.Get("Resources"))}
+		s.reach[page] = sets
 	}
-	return set[num]
+	return sets[0][num] || sets[1][num]
+}
+
+// reachOf works out what one object reaches. ⛔ ONCE PER OBJECT, not once per
+// page that draws it: a thousand pages sharing the same resources reached a
+// thousand copies of the same set, and the cost followed pages times shared
+// objects rather than the size of the file.
+func (s *structRebuild) reachOf(o reader.Object) map[int]bool {
+	ref, isRef := o.(reader.Ref)
+	isRef = isRef && guards.roots
+	if isRef {
+		if set, ok := s.roots[ref.Num]; ok {
+			return set
+		}
+	}
+	set := map[int]bool{}
+	s.follow(o, set, 0)
+	if isRef {
+		s.roots[ref.Num] = set
+	}
+	return set
 }
 
 // floorAbove settles the first number free to be handed out to a page or an
@@ -502,7 +548,7 @@ var structKeyed = []reader.Name{"StructParents", "StructParent"}
 // follow walks what a page draws, collecting the objects it reaches and
 // raising the floor above every parent-tree key they carry.
 func (s *structRebuild) follow(o reader.Object, into map[int]bool, depth int) {
-	if depth > maxStructDepth {
+	if depth > maxStructDepth || !s.w.Spend(structVisit) {
 		return
 	}
 	if ref, ok := o.(reader.Ref); ok {
@@ -579,7 +625,7 @@ func (s *structRebuild) parentTree() (reader.Array, int64) {
 	}
 	sort.Slice(filed, func(i, j int) bool { return filed[i] < filed[j] })
 	for _, key := range filed {
-		nums = append(nums, reader.Integer(key), s.w.Add(markArray(s.streams[key])))
+		nums = append(nums, reader.Integer(key), s.w.Add(s.markArray(s.streams[key])))
 	}
 	key := s.floor
 	for _, num := range s.order {
@@ -587,7 +633,7 @@ func (s *structRebuild) parentTree() (reader.Array, int64) {
 		if !ok {
 			continue
 		}
-		nums = append(nums, reader.Integer(key), s.w.Add(markArray(at)))
+		nums = append(nums, reader.Integer(key), s.w.Add(s.markArray(at)))
 		s.at[num].dict["StructParents"] = reader.Integer(key)
 		key++
 	}
@@ -607,12 +653,19 @@ func (s *structRebuild) parentTree() (reader.Array, int64) {
 
 // markArray lays a page's marks out as an array indexed by mark number, with
 // the gaps a real file leaves in it written as null.
-func markArray(at map[int64]reader.Ref) reader.Array {
+//
+// ⛔ THE ARRAY IS CHARGED BEFORE IT IS MADE: one mark numbered a million, on
+// each of thirty pages, was sixteen megabytes of nulls per page from a file of
+// a few kilobytes. Refused, it is an empty array and the write fails.
+func (s *structRebuild) markArray(at map[int64]reader.Ref) reader.Array {
 	high := int64(0)
 	for n := range at {
 		if n > high {
 			high = n
 		}
+	}
+	if !s.w.Spend((high + 1) * structSlot) {
+		return nil
 	}
 	out := make(reader.Array, high+1)
 	for i := range out {

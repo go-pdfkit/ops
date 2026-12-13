@@ -16,6 +16,40 @@ import (
 	"github.com/go-pdfkit/reader"
 )
 
+// beginOperation opens a new scope of the reader's delivery ceiling on every
+// source document, once per operation of this package that reads them (a write,
+// a redaction). The ceiling is a lifetime sum by default, so a document read over
+// and over would run out and be refused for what it had already been read for;
+// one operation is the unit it bounds. The scope is HELD until the returned
+// function is called, so the per-page scopes of the renderer and the extractor
+// (right for a viewer drawing one page) do not multiply the bound by the page
+// count here. See [reader.Document.HoldOperation].
+func (d *Doc) beginOperation() (end func()) {
+	var ends []func()
+	seen := map[*reader.Document]bool{}
+	// A composed page (NUp, Booklet, Overlay...) reads the pages it places, and
+	// those are sources too: held with the rest, or the ceiling of a document
+	// that was composed is a lifetime sum again.
+	var hold func(p Page)
+	hold = func(p Page) {
+		if p.src != nil && !seen[p.src] {
+			seen[p.src] = true
+			ends = append(ends, p.src.HoldOperation())
+		}
+		for _, t := range p.tiles {
+			hold(t.from)
+		}
+	}
+	for _, p := range d.pages {
+		hold(p)
+	}
+	return func() {
+		for _, e := range ends {
+			e()
+		}
+	}
+}
+
 // A Doc is a document being assembled: pages in the order they will be
 // written, and the trailer's information dictionary.
 type Doc struct {
@@ -92,12 +126,19 @@ type Doc struct {
 	// document that looks redacted. Cleared at the start of every write.
 	redactErr error
 
+	// dests holds each source's named destinations, read once, for the writes
+	// that remap links (see destCache).
+	dests destCache
+
 	// forms are the page-forms already written during the write in progress,
 	// so a page drawn many times is embedded once. Made in [Doc.Bytes] and
 	// dropped with it: a reader.Ref belongs to the writer that issued it, and
 	// a cache outliving the write would hand the next one numbers that mean
 	// nothing there.
 	forms map[string]reader.Ref
+	// packs holds a borrowed page's content once decoded and deflated, by the
+	// stream it came from, so forms that differ only in their boxes share it.
+	packs map[string]*reader.Stream
 
 	// outliners are the text-to-paths converters of the write in progress, one
 	// per source document, and outlineRes the resources the page being built
@@ -105,6 +146,9 @@ type Doc struct {
 	outliners      map[*reader.Document]*outliner
 	outlineRes     reader.Dict
 	outlineSkipped int
+	// outlineEnd is when the outlining of the write in progress must be over: one
+	// time for the whole write, however many pages and source documents it has.
+	outlineEnd outlineTime
 
 	// glyphless is the shared font of the invisible text of the write in
 	// progress, nil outside one and when no page has any.

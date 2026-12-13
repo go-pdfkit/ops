@@ -3,8 +3,12 @@ package ops
 import (
 	"bytes"
 	"compress/zlib"
+	"errors"
 	"fmt"
 	"math"
+	"reflect"
+	"sync"
+	"sync/atomic"
 
 	"github.com/go-pdfkit/reader"
 )
@@ -298,6 +302,8 @@ func (d *Doc) asForm(w *reader.Writer, p Page) reader.Ref {
 		}
 	}
 	var content []byte
+	var shared string
+	var packed *reader.Stream
 	extra := reader.Dict{
 		"Type":    reader.Name("XObject"),
 		"Subtype": reader.Name("Form"),
@@ -317,18 +323,140 @@ func (d *Doc) asForm(w *reader.Writer, p Page) reader.Ref {
 		extra["Resources"] = res
 	case p.blank:
 	default:
-		content, _ = p.src.PageContent(p.number)
 		page, _ := p.src.Page(p.number)
-		extra["Resources"] = w.Copy(p.src, page.Get("Resources"))
 		box = d.sourceBox(p)
+		if p.rewroteContent() {
+			// ⛔⛔ A PAGE WITH A PENDING REWRITE IS NEVER PACKED FROM ITS SOURCE. The
+			// default arm below reads the page's ORIGINAL stream, and a redacted page
+			// composed by NUp, Booklet, Poster, Divide, Overlay or Underlay was
+			// written with the words the redaction had promised to remove, and
+			// no error (published in v0.45.1). One accessor answers for every
+			// consumer of a page's content: see [Doc.rewrittenForm].
+			content, extra["Resources"] = d.rewrittenForm(w, p, page)
+			break
+		}
+		// ⛔ PAGES THAT SHARE ONE CONTENT STREAM SHARE ONE FORM. The key above is
+		// the page's NUMBER, so a file whose N pages all name the same stream
+		// decoded it N times and deflated it N times (35 KB of file, 9.4 GB of
+		// work under NUp). What the form is made of is the content, the resources,
+		// the boxes and the rotation, and the key says exactly those.
+		shared = sharedFormKey(p, page, box)
+		if ref, ok := d.forms[shared]; ok {
+			return ref
+		}
+		// ⛔ THE CONTENT IS PACKED ONCE PER STREAM, not once per form. The key
+		// above names the boxes and the resources too, so a file whose pages
+		// share one stream but each carry a MediaBox of their own (or a
+		// /Resources of their own) gets one form each, and each form decoded the
+		// stream and deflated it again: 43 KB of file, 55 MB of work. The forms
+		// differ in their dictionaries; the bytes are the same, so they are
+		// decoded and compressed once and every form points at that.
+		packKey := fmt.Sprintf("p|%p|%s", p.src, reader.AppendObject(nil, page.Get("Contents")))
+		pack, ok := d.packs[packKey]
+		if !ok {
+			packsMade.Add(1)
+			var cerr error
+			content, cerr = p.src.PageContent(p.number)
+			if cerr != nil {
+				// ⛔⛔ A REFUSED PAGE IS NOT AN EMPTY ONE. This was `content, _ =`, and
+				// a page the reader's budget refused was packed as nothing: NUp
+				// wrote blank sheets with no error. The write fails.
+				d.redactErr = errors.Join(d.redactErr, fmt.Errorf("ops: page %d could not be read: %w", p.number, cerr))
+				content = nil
+			}
+			pack = contentStream(content, nil)
+			d.packs[packKey] = pack
+		}
+		packed = pack
+		extra["Resources"] = w.Copy(p.src, page.Get("Resources"))
 	}
 	extra["BBox"] = boxArray(box)
 	extra["Matrix"] = matrixArray(rotationMatrix(p.rotate, box))
-	ref := w.Add(contentStream(content, extra))
+	var st *reader.Stream
+	if packed != nil {
+		st = &reader.Stream{Dict: reader.Dict{}, Raw: packed.Raw}
+		for k, v := range packed.Dict {
+			st.Dict[k] = v
+		}
+		for k, v := range extra {
+			st.Dict[k] = v
+		}
+	} else {
+		st = contentStream(content, extra)
+	}
+	ref := w.Add(st)
 	if cacheable {
 		d.forms[key] = ref
 	}
+	if shared != "" {
+		d.forms[shared] = ref
+	}
 	return ref
+}
+
+// rewrittenForm is the content and the resources of a borrowed page that carries
+// a redaction, a recolouring, a text replacement or an outlining, for the form
+// that draws it inside another page. It is the composing verbs' counterpart of
+// what buildBorrowedPage does for a page written on its own, and it never reads
+// the page's original stream or original pictures when a redaction is pending:
+// a rewrite that fails fails the write (redactErr) and leaves the form empty.
+func (d *Doc) rewrittenForm(w *reader.Writer, p Page, page reader.Dict) ([]byte, reader.Dict) {
+	out, rewritten, err := d.rewrittenContent(p)
+	d.outlineRes = nil
+	if p.outline && err == nil {
+		var oerr error
+		out, d.outlineRes, oerr = d.outlinedPage(w, p, page)
+		if oerr != nil {
+			err, d.outlineRes = oerr, nil
+		} else {
+			rewritten = true
+		}
+	}
+	imgs, ierr := d.plannedImages(&p, p.redactions)
+	err = errors.Join(err, ierr)
+	if err != nil {
+		d.redactErr = errors.Join(d.redactErr, err)
+		return nil, reader.Dict{}
+	}
+	if !rewritten {
+		// A recolouring that could not be applied leaves the page as it was; a
+		// redaction never gets here (it is rewritten, or it is an error).
+		var cerr error
+		out, cerr = pageContent(p.src, p.number)
+		if cerr != nil {
+			d.redactErr = errors.Join(d.redactErr, fmt.Errorf("ops: page %d could not be read: %w", p.number, cerr))
+			return nil, reader.Dict{}
+		}
+	}
+	res := d.borrowedResources(w, p, page, imgs)
+	d.outlineRes = nil
+	if len(p.redactions) > 0 {
+		out = append(append(append([]byte("q\n"), out...), "\nQ\n"...), redactionFill(p.redactions)...)
+	}
+	return out, res
+}
+
+// packsMade counts the content streams decoded and compressed for a form: a test
+// reads it to tell one pack per distinct stream from one per form.
+var packsMade atomic.Int64
+
+// sharedFormKey identifies a borrowed page's form by what the form is built
+// from: the source, the page's /Contents (as the file writes it), its /Resources
+// (a reference as written, a direct object by identity — an inherited one is the
+// same object on every page that inherits it), the box it is cut to and its
+// rotation.
+func sharedFormKey(p Page, page reader.Dict, box [4]float64) string {
+	return fmt.Sprintf("c|%p|%s|%s|%v|%d", p.src, reader.AppendObject(nil, page.Get("Contents")),
+		identityKey(page.Get("Resources")), box, p.rotate)
+}
+
+// identityKey spells an object so that the same indirect reference, or the same
+// direct container, gives the same string and two different ones never do.
+func identityKey(o reader.Object) string {
+	if v, ok := o.(reader.Dict); ok {
+		return fmt.Sprintf("d%x/%d", reflect.ValueOf(v).Pointer(), len(v))
+	}
+	return string(reader.AppendObject(nil, o))
 }
 
 // formKey identifies a page whose form depends on nothing but the page, so two
@@ -347,7 +475,7 @@ func formKey(p Page) (string, bool) {
 	// it, so two pages of the same source — one signed, one not — would share
 	// one form and the signature would appear on both, or on neither.
 	if p.src == nil || p.tiles != nil || p.picture != nil || p.blank ||
-		len(p.marks) > 0 || len(p.pictures) > 0 {
+		len(p.marks) > 0 || len(p.pictures) > 0 || p.rewroteContent() {
 		return "", false
 	}
 	return fmt.Sprintf("%p|%d|%d|%v|%v", p.src, p.number, p.rotate, p.media, p.crop), true
@@ -381,6 +509,8 @@ func boxArray(b [4]float64) reader.Array {
 	return reader.Array{reader.Real(b[0]), reader.Real(b[1]), reader.Real(b[2]), reader.Real(b[3])}
 }
 
+var zlibWriters sync.Pool
+
 // contentStream makes a stream out of content this package generated,
 // compressed, since it was decoded to get here and would otherwise go back out
 // several times its size.
@@ -393,10 +523,18 @@ func contentStream(data []byte, extra reader.Dict) *reader.Stream {
 		return &reader.Stream{Dict: d}
 	}
 	var buf bytes.Buffer
-	zw := zlib.NewWriter(&buf)
+	// A zlib writer is about two megabytes of tables, so a page of ten bytes
+	// would cost two megabytes: one is kept and reset for the next.
+	zw, _ := zlibWriters.Get().(*zlib.Writer)
+	if zw == nil {
+		zw = zlib.NewWriter(&buf)
+	} else {
+		zw.Reset(&buf)
+	}
 	// A bytes.Buffer never fails to take bytes, and Close only flushes.
 	zw.Write(data)
 	zw.Close()
+	zlibWriters.Put(zw)
 	d["Filter"] = reader.Name("FlateDecode")
 	return &reader.Stream{Dict: d, Raw: buf.Bytes()}
 }

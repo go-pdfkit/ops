@@ -92,6 +92,7 @@ type Redaction struct {
 // with spaces, so the string is gone from the content stream rather than
 // hidden.
 func (d *Doc) Redact(rs ...Redaction) error {
+	defer d.beginOperation()()
 	for _, r := range rs {
 		if r.Page < 1 || r.Page > len(d.pages) {
 			return fmt.Errorf("ops: there is no page %d to redact", r.Page)
@@ -474,11 +475,21 @@ func (d *Doc) rewrittenContent(p Page) (out []byte, rewritten bool, err error) {
 		content, _ = redactContent(content, spans)
 	}
 	if cerr != nil {
+		if errors.Is(cerr, reader.ErrOverBudget) {
+			// ⛔ A page left as it was is a lost colour; a document whose content
+			// passed what its file may deliver is a refusal, or every page after
+			// it would be tried again at the cost of its decode.
+			return nil, false, fmt.Errorf("ops: page %d was to be recoloured and the document's content passed its budget: %w", p.number, cerr)
+		}
 		return nil, false, nil // a recolouring alone: leave the page as it was
 	}
 	if p.recolour != nil {
 		var unreached int
-		content, unreached = recolourContent(content, *p.recolour)
+		var rerr error
+		content, unreached, rerr = recolourIn(p.src, content, *p.recolour)
+		if rerr != nil {
+			return nil, false, fmt.Errorf("ops: page %d was to be recoloured and its content passed the document's budget: %w", p.number, rerr)
+		}
 		d.unreached += unreached
 	}
 	return content, true, nil

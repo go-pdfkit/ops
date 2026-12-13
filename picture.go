@@ -291,6 +291,14 @@ func pictureDPI(data []byte) (dx, dy float64) {
 	return 72, 72
 }
 
+// chunkOverruns says whether a chunk of the given length does not fit in the
+// bytes left after its header and checksum. It is its own function so that a
+// test can ask it on a 64-bit build the question a 32-bit build would be asked:
+// the comparison is made in 64 bits, whatever the width of int.
+func chunkOverruns(length uint32, rest int) bool {
+	return int64(length) > int64(rest)
+}
+
 // pngDPI reads a PNG's pHYs chunk, which gives pixels per unit and says which
 // unit. Only the metre is defined; anything else means the numbers are an
 // aspect ratio rather than a resolution, which is not one.
@@ -300,10 +308,13 @@ func pngDPI(data []byte) (dx, dy float64, ok bool) {
 		return 0, 0, false
 	}
 	for i := 8; i+12 <= len(data); {
-		n := int(binary.BigEndian.Uint32(data[i:]))
-		if n < 0 || i+12+n > len(data) {
+		// ⛔ Compared in 64 bits and without the sum: i+12+n wraps on a 32-bit
+		// build for a length near 2^32, and passes the check it was written for.
+		length := binary.BigEndian.Uint32(data[i:])
+		if chunkOverruns(length, len(data)-i-12) {
 			return 0, 0, false
 		}
+		n := int(length)
 		kind := string(data[i+4 : i+8])
 		body := data[i+8 : i+8+n]
 		if kind == "pHYs" && n >= 9 && body[8] == 1 {

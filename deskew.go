@@ -134,10 +134,13 @@ func SkewAnglesContext(ctx context.Context, pdf []byte, opt DeskewOptions) ([]Pa
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	ctx, stop := totalDraw(ctx)
+	defer stop()
 	d, err := reader.Open(pdf)
 	if err != nil {
 		return nil, err
 	}
+	defer d.HoldOperation()() // one operation for every page drawn (see BlankPagesContext)
 	ropt := render.Options{DPI: opt.dpi(), MaxPixels: opt.MaxPixels}
 	switch {
 	case opt.Timeout > 0:
@@ -148,7 +151,7 @@ func SkewAnglesContext(ctx context.Context, pdf []byte, opt DeskewOptions) ([]Pa
 		// "No limit" still tells the renderer when to stop: a drawing the context
 		// abandons (see drawContext) runs until the renderer's own limit ends it,
 		// and with none that is never.
-		ropt.MaxDuration = maxUnlimitedDraw
+		ropt.MaxDuration = drawLimit(0)
 	}
 	sopt := imageops.SkewOptions{MaxPixels: opt.MaxPixels}
 	out := make([]PageSkew, 0, d.PageCount())
@@ -166,6 +169,12 @@ func SkewAnglesContext(ctx context.Context, pdf []byte, opt DeskewOptions) ([]Pa
 			// context's) is the context's error, not a page that failed.
 			if cerr := ctx.Err(); cerr != nil {
 				return nil, cerr
+			}
+			// ⛔ A REFUSAL IS NEVER PER-PAGE DATA. The ceiling stopping page 7 says
+			// the document is over what this call may spend; folding it into the
+			// page's Err delivered 19 pages of 40 and an output file, err nil.
+			if IsRefusal(err) {
+				return nil, fmt.Errorf("drawing page %d at %g DPI: %w", i, opt.dpi(), err)
 			}
 			out = append(out, PageSkew{Page: i, Err: fmt.Errorf("drawing page %d at %g DPI: %w", i, opt.dpi(), err)})
 			continue

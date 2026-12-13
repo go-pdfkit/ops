@@ -6,6 +6,7 @@
 package ops
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -71,7 +72,7 @@ var colourOps = map[string]bool{
 	"G": true, "RG": true, "K": true, "CS": true, "SC": true, "SCN": true,
 }
 
-// recolourContent rewrites a content stream so that every text object paints
+// recolourIn rewrites a content stream so that every text object paints
 // in one colour, and says how many text-showing operations it could not reach.
 //
 // ⛔ It SPLICES rather than re-serialises. Writing the operations back out
@@ -82,7 +83,12 @@ var colourOps = map[string]bool{
 //
 // The edits are collected and applied in one pass, so that an insertion does
 // not move the offsets of the ones after it.
-func recolourContent(data []byte, colour [3]float64) (out []byte, unreached int) {
+//
+// ⛔ THE SCAN IS THE DOCUMENT'S: a filtered inline image is trial-decoded by the
+// scanner, and a scanner of nobody's was charged to no ceiling (2.5 KB of
+// content, 5 GB). One the budget stopped is an error, never a page read to the
+// middle and recoloured as if that were all of it.
+func recolourIn(src *reader.Document, data []byte, colour [3]float64) (out []byte, unreached int, err error) {
 	type edit struct {
 		at, end int
 		with    string
@@ -91,7 +97,7 @@ func recolourContent(data []byte, colour [3]float64) (out []byte, unreached int)
 	set := colourText(colour)
 
 	depth := 0
-	scan := reader.NewContentScanner(data)
+	scan := src.ContentScanner(data)
 	for {
 		op, ok := scan.Next()
 		if !ok {
@@ -137,8 +143,11 @@ func recolourContent(data []byte, colour [3]float64) (out []byte, unreached int)
 			unreached++
 		}
 	}
+	if err := scan.Err(); errors.Is(err, reader.ErrOverBudget) {
+		return nil, 0, err
+	}
 	if len(edits) == 0 {
-		return data, unreached
+		return data, unreached, nil
 	}
 	var sb strings.Builder
 	sb.Grow(len(data) + len(edits)*len(set) + 16)
@@ -154,7 +163,7 @@ func recolourContent(data []byte, colour [3]float64) (out []byte, unreached int)
 		at = e.end
 	}
 	sb.Write(data[at:])
-	return []byte(sb.String()), unreached
+	return []byte(sb.String()), unreached, nil
 }
 
 // colourText is the operators that set both the filling and the stroking

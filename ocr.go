@@ -81,7 +81,9 @@ type OCROptions struct {
 	//
 	// A cancelled context ends the run at once, even in the middle of drawing a
 	// page; the drawing itself is abandoned and ends by the renderer's own time
-	// limit, so with no Timeout and no deadline it is not interrupted.
+	// limit. "No limit" is given to the renderer as a 30-minute ceiling (it
+	// would otherwise apply its own 30 s default), so a negative Timeout with
+	// no deadline still ends a runaway drawing after 30 minutes.
 	Timeout time.Duration
 	// PSM is the page segmentation mode: ocr.PSMAuto (the default), PSMBlock or
 	// PSMLine.
@@ -90,6 +92,29 @@ type OCROptions struct {
 	// which is what a browser tab can hold; a page that would be larger is drawn
 	// at a lower DPI, with a warning, rather than refused. Above 2^28 is refused.
 	MaxPixels int
+}
+
+// drawLimit is the time given to the renderer for one page: d when it is
+// positive, else maxUnlimitedDraw. The renderer reads zero as its own 30 s
+// default and negative as unbounded, so "no limit" is always spelled as the
+// ceiling here, by this one function, at every place that draws.
+func drawLimit(d time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return maxUnlimitedDraw
+}
+
+// maxTotalDraw is the time one call may spend drawing pages, all of them
+// together. A limit per page is a limit times the page count, and the page
+// count is the file's to choose; this is the one limit that does not scale
+// with it. A variable so that a test can lower it.
+var maxTotalDraw = 2 * time.Hour
+
+// totalDraw bounds ctx by maxTotalDraw. A context that ends sooner keeps its own
+// deadline: this only ever shortens.
+func totalDraw(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, maxTotalDraw)
 }
 
 // The defaults.
@@ -157,6 +182,8 @@ func (d *Doc) OCR(ctx context.Context, rec *lstm.Recognizer, opt OCROptions) (*O
 	if rec == nil {
 		return nil, errors.New("ops: OCR needs a recogniser")
 	}
+	ctx, stop := totalDraw(ctx)
+	defer stop()
 	dpi := opt.DPI
 	if dpi == 0 {
 		dpi = defaultOCRDPI
@@ -186,6 +213,7 @@ func (d *Doc) OCR(ctx context.Context, rec *lstm.Recognizer, opt OCROptions) (*O
 	if err != nil {
 		return nil, err
 	}
+	defer src.HoldOperation()() // the pages are one operation (see BlankPagesContext)
 	n := d.PageCount()
 	var asked []int
 	if strings.TrimSpace(opt.Pages) == "" {
@@ -216,10 +244,13 @@ func (d *Doc) OCR(ctx context.Context, rec *lstm.Recognizer, opt OCROptions) (*O
 		if timeout > 0 {
 			skipCtx, skipCancel = context.WithTimeout(ctx, timeout)
 		}
-		reason, timedOut := ocrSkip(skipCtx, src, d, pn, opt.Force)
+		reason, timedOut, refused := ocrSkip(skipCtx, src, d, pn, opt.Force)
 		skipCancel()
 		if err := ctx.Err(); err != nil {
 			return res, err
+		}
+		if refused != nil {
+			return res, fmt.Errorf("ops: page %d: %w", pn, refused)
 		}
 		if timedOut {
 			warn(pn, OCRRecognizeTimeout, "reading the page's existing text took longer than the %v it had", timeout.Round(time.Millisecond))
@@ -243,6 +274,9 @@ func (d *Doc) OCR(ctx context.Context, rec *lstm.Recognizer, opt OCROptions) (*O
 		if err != nil {
 			if ctx.Err() != nil {
 				return res, ctx.Err()
+			}
+			if IsRefusal(err) {
+				return res, fmt.Errorf("ops: page %d: %w", pn, err)
 			}
 			failed++
 			res.Pages = append(res.Pages, pg)
@@ -294,25 +328,29 @@ var (
 // text is bounded by ctx, which the caller has already narrowed to the page's
 // time; timedOut says the page's time ran out doing it, which is a page that
 // timed out and not a page that has text.
-func ocrSkip(ctx context.Context, src *reader.Document, d *Doc, pn int, force bool) (reason string, timedOut bool) {
+func ocrSkip(ctx context.Context, src *reader.Document, d *Doc, pn int, force bool) (reason string, timedOut bool, refused error) {
 	if force {
-		return "", false
+		return "", false, nil
 	}
 	text, err := ocrExtract(ctx, src, pn)
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		return "", true
+		return "", true, nil
+	}
+	if IsRefusal(err) {
+		// A ceiling is not a page that has no text: it aborts the run.
+		return "", false, err
 	}
 	if err != nil {
 		// Unreadable text is not a page without text: reading it could double
 		// what is there, so it is left alone and said so.
-		return "its text could not be read: " + err.Error(), false
+		return "its text could not be read: " + err.Error(), false, nil
 	}
 	for _, r := range text {
 		if !unicode.IsSpace(r) {
-			return "it already has text", false
+			return "it already has text", false, nil
 		}
 	}
-	return "", false
+	return "", false, nil
 }
 
 // ocrPage draws, reads and maps one page. Its error is the page's, already
@@ -360,6 +398,13 @@ func (d *Doc) ocrPage(ctx context.Context, src *reader.Document, rec *lstm.Recog
 			return nil, "", 0, usedDPI, 0, context.DeadlineExceeded
 		}
 	}
+	// Without a page time the run's own end (the total, or the caller's) is not
+	// the page's: one page keeps the ceiling.
+	if timeout <= 0 {
+		draw = min(draw, maxUnlimitedDraw)
+	}
+	// Zero would be the renderer's own default (30 s), not "no limit".
+	draw = drawLimit(draw)
 	// The drawing is waited for only as long as ctx lasts (see drawContext): a
 	// cancelled run returns at once instead of when the renderer notices.
 	img, rerr := drawContext(ctx, ocrRender, src, pn, render.Options{DPI: usedDPI, MaxPixels: maxPixels, MaxDuration: draw})

@@ -53,16 +53,17 @@ func scan(t *testing.T) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	img, err := render.Page(src, 1, render.Options{DPI: 300})
+	img, err := render.Page(src, 1, render.Options{DPI: 150})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var pngBytes bytes.Buffer
+	// Clean, noise-free paper: the reader's delivery ceiling must accept it.
 	if err := png.Encode(&pngBytes, imageops.AsRGBA(img)); err != nil {
 		t.Fatal(err)
 	}
 	p := ops.New()
-	if err := p.Picture(pngBytes.Bytes(), 300); err != nil {
+	if err := p.Picture(pngBytes.Bytes(), 150); err != nil {
 		t.Fatal(err)
 	}
 	out, err := p.Bytes()

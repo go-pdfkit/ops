@@ -1,6 +1,6 @@
 module github.com/go-pdfkit/ops
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/go-authn/cms v0.2.2
@@ -14,11 +14,11 @@ require (
 	github.com/go-opentype/fonts v0.14.0
 	github.com/go-opentype/opentype v0.27.0
 	github.com/go-pdfkit/document v0.2.0
-	github.com/go-pdfkit/extract v0.11.1
+	github.com/go-pdfkit/extract v0.11.2-0.20261213104902-090e1eb68e76
 	github.com/go-pdfkit/forms v0.6.0
-	github.com/go-pdfkit/pdffont v0.4.0
-	github.com/go-pdfkit/reader v0.22.0
-	github.com/go-pdfkit/render v0.71.1-0.20261208114632-4a20a10dca5e
+	github.com/go-pdfkit/pdffont v0.4.1-0.20261213104746-1cb514ad6000
+	github.com/go-pdfkit/reader v0.22.1-0.20261213101744-9ce7d91aee2f
+	github.com/go-pdfkit/render v0.71.1-0.20261213110724-5655ce72f7d6
 	github.com/go-pdfkit/xfa v0.22.0
 	github.com/go-richdoc/markdown v0.13.0
 	github.com/go-richdoc/richdoc v0.10.0
@@ -54,8 +54,8 @@ require (
 	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592 // indirect
 	github.com/tannevaled/gobig2 v0.2.0 // indirect
 	github.com/yuin/goldmark v1.8.7 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/image v0.48.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 )

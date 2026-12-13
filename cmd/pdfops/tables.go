@@ -47,9 +47,16 @@ func runTables(c *context, args []string) error {
 	}
 	var found []extract.Table
 	var unread []int
+	// One operation over every page asked for: the delivery ceiling is a
+	// document's, not each page's.
+	defer src.HoldOperation()()
 	for _, page := range pages {
 		tables, err := extract.Tables(src, page)
 		if err != nil {
+			// A ceiling is not a page that cannot be read: it aborts the command.
+			if ops.IsRefusal(err) {
+				return fmt.Errorf("page %d: %w", page, err)
+			}
 			// ⛔ Kept and said at the end rather than swallowed. A page that
 			// cannot be read comes back here as no tables, which is
 			// indistinguishable from a page that holds none — and a caller
