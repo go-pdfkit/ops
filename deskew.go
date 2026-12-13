@@ -140,6 +140,7 @@ func SkewAnglesContext(ctx context.Context, pdf []byte, opt DeskewOptions) ([]Pa
 	if err != nil {
 		return nil, err
 	}
+	defer d.HoldOperation()() // one operation for every page drawn (see BlankPagesContext)
 	ropt := render.Options{DPI: opt.dpi(), MaxPixels: opt.MaxPixels}
 	switch {
 	case opt.Timeout > 0:

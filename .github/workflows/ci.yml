@@ -27,14 +27,14 @@ jobs:
     name: Build + test + exact 100% coverage gate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # ⛔ 1.27.4 BECAUSE THE STEP BELOW NEEDS IT, and GOTOOLCHAIN=local means
       # the runner will not quietly fetch a newer one — which is the setting
       # that made this a visible failure instead of a silent toolchain swap.
       # fleettools v0.111.0 declares `go >= 1.27.4`, so 1.27.3 refused to
       # install aptneed at all: `requires go >= 1.27.4 (running go 1.27.3)`.
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: '1.27.5' # govulncheck: GO-2026-7038/7049/7051/7052 are fixed in 1.27.5
           check-latest: true

@@ -213,6 +213,7 @@ func (d *Doc) OCR(ctx context.Context, rec *lstm.Recognizer, opt OCROptions) (*O
 	if err != nil {
 		return nil, err
 	}
+	defer src.HoldOperation()() // the pages are one operation (see BlankPagesContext)
 	n := d.PageCount()
 	var asked []int
 	if strings.TrimSpace(opt.Pages) == "" {

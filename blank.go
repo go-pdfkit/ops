@@ -145,6 +145,9 @@ func BlankPagesContext(ctx context.Context, pdf []byte, opt BlankOptions) ([]int
 	if err != nil {
 		return nil, err
 	}
+	// The scan is ONE operation: the renderer scopes each page it draws, and a
+	// fresh ceiling for every page would make the bound the page count times it.
+	defer d.HoldOperation()()
 	ropt := render.Options{
 		DPI:           opt.dpi(),
 		MaxPixels:     opt.MaxPixels,

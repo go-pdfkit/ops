@@ -77,6 +77,7 @@ func (d *Doc) Bytes() ([]byte, error) {
 		}
 	}
 	d.redactErr = nil
+	defer d.beginOperation()()
 	d.outliners, d.outlineRes, d.outlineSkipped, d.outlineEnd = nil, nil, 0, outlineTime{}
 	for i, p := range d.pages {
 		dicts[i] = d.buildPage(w, p, pagesRef, where, kept)
@@ -145,6 +146,12 @@ func (d *Doc) Bytes() ([]byte, error) {
 	// "internal pricing" layer turned off revealed it to any verb at all.
 	if layers := d.writeLayers(w); layers != nil {
 		catalog["OCProperties"] = layers
+	}
+	// What the catalogue could not carry across (an attachment the bounds
+	// refused, a page-label tree whose work limit ran out) fails the write too:
+	// the file would be missing it with nothing said.
+	if d.redactErr != nil {
+		return nil, d.redactErr
 	}
 	trailer := reader.Dict{"Root": w.Add(catalog)}
 	if len(d.info) > 0 {
@@ -243,12 +250,18 @@ func (d *Doc) buildBorrowedPage(w *reader.Writer, p Page, parent reader.Ref, whe
 	// defect #74 one object along, so the replacement is worked out here, before
 	// the copy, and /Resources is rebuilt rather than copied.
 	//
-	// ⛔ The refusal is not branched on HERE, and that is the whole of what this
-	// has to say about it: checkRedactable ran this same function for every
-	// redaction when [Doc.Redact] was called, on the same pictures of the same
-	// page, so a plan that is refused now was refused then and the caller was
-	// told. A branch would be an arm no test could reach.
-	imgs, _ := d.plannedImages(&p, p.redactions)
+	imgs, ierr := d.plannedImages(&p, p.redactions)
+	if ierr != nil {
+		// ⛔⛔ FAIL CLOSED. This used to be `imgs, _ :=`, on the ground that Redact
+		// had run the same plan and told the caller. It had not, for good: the
+		// reader's delivery ceiling is a budget the SECOND run can exhaust where
+		// the first did not, and a plan that comes back empty is a redacted
+		// picture written intact (14 of 289 sweep points of a 4 KB file, Redact
+		// and Bytes both returning nil). A plan that cannot be recomputed fails
+		// the write.
+		d.redactErr = errors.Join(d.redactErr, ierr)
+		imgs = nil
+	}
 
 	// The text of a page to be outlined is rewritten here, with its resources:
 	// the fonts are not carried over, and a Type 3 glyph becomes a form that

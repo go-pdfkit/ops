@@ -6,6 +6,7 @@
 package ops
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 
@@ -33,7 +34,20 @@ type Attachment struct {
 // drawn and nothing on the page says they are there, which is why a tool that
 // rewrites a document can drop them without anyone noticing until the file is
 // wanted.
+//
+// A file the decode bounds refused, or one stored in a form this package cannot
+// read, is not listed: this is a listing and has no error to give. What WRITES
+// the document does not use it for that reason: [Doc.Bytes] fails on such a
+// file, since a rewrite built from this list would leave it out of the output.
 func (d *Doc) Attachments() []Attachment {
+	out, _ := d.attachmentsStrict() // the listing leaves out what it cannot read; see above
+	return out
+}
+
+// attachmentsStrict is [Doc.Attachments] and the error a rewrite needs: the
+// first attachment that is present but could not be read, with its name.
+func (d *Doc) attachmentsStrict() ([]Attachment, error) {
+	var errs error
 	out := append([]Attachment(nil), d.attached...)
 	// Every document the pages came from, not just the one. A merged document
 	// has several sources and each may carry files; unlike a form or a
@@ -45,9 +59,11 @@ func (d *Doc) Attachments() []Attachment {
 			continue
 		}
 		seen[p.src] = true
-		out = append(out, readAttachments(p.src)...)
+		got, err := readAttachments(p.src)
+		out = append(out, got...)
+		errs = errors.Join(errs, err)
 	}
-	return out
+	return out, errs
 }
 
 // Attach puts a file inside the document, under a name.
@@ -88,17 +104,21 @@ func (d *Doc) Detach(name string) bool {
 }
 
 // readAttachments walks the /EmbeddedFiles name tree of a source document.
-func readAttachments(src *reader.Document) []Attachment {
+//
+// The error names every attachment that is there and could not be read: a
+// listing may leave it out, a rewrite may not.
+func readAttachments(src *reader.Document) ([]Attachment, error) {
+	var errs error
 	// A document that opened has a catalogue; one that somehow has none simply
 	// has nothing in it to look under, which the next line asks anyway.
 	cat, _ := src.Catalog()
 	names, ok := src.GetDict(cat, "Names")
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	tree, ok := src.GetDict(names, "EmbeddedFiles")
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	var out []Attachment
 	// held is what the attachments read so far weigh, against what all of them
@@ -130,6 +150,7 @@ func readAttachments(src *reader.Document) []Attachment {
 			}
 			data, filter, err := decodeWithin(src, st, maxAttachmentBytes-held)
 			if err != nil {
+				errs = errors.Join(errs, fmt.Errorf("ops: attachment %q was refused: %w", name, err))
 				continue
 			}
 			// A chain that stopped at a filter nothing here reads hands back
@@ -137,6 +158,7 @@ func readAttachments(src *reader.Document) []Attachment {
 			// Handing those over as the file gives somebody a spreadsheet that
 			// is not one, which is worse than saying there is no file.
 			if filter != "" {
+				errs = errors.Join(errs, fmt.Errorf("ops: attachment %q is stored in a form (%s) that is not read here", name, filter))
 				continue
 			}
 			a.Data, read = data, true
@@ -151,8 +173,13 @@ func readAttachments(src *reader.Document) []Attachment {
 		}
 		out = append(out, a)
 	})
+	if budget <= 0 {
+		// ⛔ A walk that ran out of budget has read a PART of the tree, and a
+		// rewrite built from a part drops what it did not reach.
+		errs = errors.Join(errs, errors.New("ops: the /EmbeddedFiles name tree is larger than can be read"))
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
+	return out, errs
 }
 
 // walkNameTree visits the entries of a PDF name tree, which is a sorted map
@@ -204,7 +231,12 @@ func (d *Doc) writeAttachments(w *reader.Writer) reader.Object {
 		// inside a document is the thing this is for.
 		return nil
 	}
-	all := d.Attachments()
+	all, err := d.attachmentsStrict()
+	if err != nil {
+		// A file that is there and cannot be read cannot be carried across, and
+		// writing the rest would drop it with nothing said. The write fails.
+		d.redactErr = errors.Join(d.redactErr, err)
+	}
 	dropped := map[string]bool{}
 	for _, n := range d.dropped {
 		dropped[n] = true

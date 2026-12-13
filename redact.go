@@ -92,6 +92,7 @@ type Redaction struct {
 // with spaces, so the string is gone from the content stream rather than
 // hidden.
 func (d *Doc) Redact(rs ...Redaction) error {
+	defer d.beginOperation()()
 	for _, r := range rs {
 		if r.Page < 1 || r.Page > len(d.pages) {
 			return fmt.Errorf("ops: there is no page %d to redact", r.Page)

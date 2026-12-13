@@ -6,6 +6,7 @@
 package ops
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -142,10 +143,20 @@ func (d *Doc) SetPageLabels(rules []LabelRule) error {
 // It answers for the document as it stands: the labels a caller set, or the
 // ones carried over from the files the pages came from.
 func (d *Doc) PageLabels() []string {
+	// A listing has no error to give: labels a source holds beyond what can be
+	// read come back as none, as they always did. The WRITE (writePageLabels)
+	// takes the error and fails instead of writing a document that lost them.
+	labels, _ := d.pageLabels()
+	return labels
+}
+
+// pageLabels is PageLabels with the error: the carried labels of a source whose
+// /PageLabels could not be read in full say so.
+func (d *Doc) pageLabels() ([]string, error) {
 	if d.labelsSet {
 		out := make([]string, len(d.pages))
 		copy(out, d.labels)
-		return out
+		return out, nil
 	}
 	return d.carriedLabels()
 }
@@ -158,9 +169,10 @@ func (d *Doc) PageLabels() []string {
 // dropping it instead, which is what this package did until now, loses the
 // labels of a document that was only stamped. Asking each page what it was
 // called in its own file is right for both.
-func (d *Doc) carriedLabels() []string {
+func (d *Doc) carriedLabels() ([]string, error) {
 	out := make([]string, len(d.pages))
 	any := false
+	var errs error
 	cache := map[*reader.Document][]string{}
 	for i, p := range d.pages {
 		if p.src == nil {
@@ -168,7 +180,9 @@ func (d *Doc) carriedLabels() []string {
 		}
 		labels, seen := cache[p.src]
 		if !seen {
-			labels = sourceLabels(p.src)
+			var err error
+			labels, err = sourceLabels(p.src)
+			errs = errors.Join(errs, err)
 			cache[p.src] = labels
 		}
 		if p.number >= 1 && p.number <= len(labels) && labels[p.number-1] != "" {
@@ -177,13 +191,17 @@ func (d *Doc) carriedLabels() []string {
 		}
 	}
 	if !any {
-		return nil
+		return nil, errs
 	}
-	return out
+	return out, errs
 }
 
+// errLabelsTooMany says a /PageLabels tree was larger than can be read. Reading
+// part of it and calling that the labels is how a document lost them silently.
+var errLabelsTooMany = errors.New("ops: the /PageLabels of a source are larger than can be read")
+
 // sourceLabels reads a document's /PageLabels into one label per page.
-func sourceLabels(src *reader.Document) []string {
+func sourceLabels(src *reader.Document) ([]string, error) {
 	// ⛔ The error is dropped WITHOUT a branch, deliberately. A document with
 	// no readable catalogue has no page labels, and that is the same answer as
 	// a document with a catalogue and no /PageLabels in it — so `if err !=
@@ -194,8 +212,11 @@ func sourceLabels(src *reader.Document) []string {
 	catalog, _ := src.Catalog()
 	budget := maxTreeNodes
 	nums := numberTree(src, catalog["PageLabels"], 0, &budget)
+	if budget <= 0 {
+		return nil, errLabelsTooMany
+	}
 	if len(nums) == 0 {
-		return nil
+		return nil, nil
 	}
 	count := src.PageCount()
 	out := make([]string, count)
@@ -219,17 +240,16 @@ func sourceLabels(src *reader.Document) []string {
 			// (runs x pages), and a /P prefix is copied into every label (pages
 			// x prefix: 244 KB of file, 210 MB). One budget for the whole
 			// document, counting at least one unit per label, ends both: past
-			// it the document has no labels, the answer for one that cannot be
-			// read.
+			// it the labels cannot be read, and that is an ERROR, not "no labels".
 			work -= len(label) + 1
 			if work < 0 {
-				return nil
+				return nil, errLabelsTooMany
 			}
 			out[p] = label
 			at++
 		}
 	}
-	return out
+	return out, nil
 }
 
 // maxLabelNumber is the longest number a page label can end in, in bytes.
@@ -329,7 +349,10 @@ func numberTree(src *reader.Document, node reader.Object, depth int, budget *int
 // be correct and would make a file a reader has to walk three hundred nodes of
 // to answer "what is page two called".
 func (d *Doc) writePageLabels(w *reader.Writer) reader.Object {
-	labels := d.PageLabels()
+	labels, lerr := d.pageLabels()
+	if lerr != nil {
+		d.redactErr = errors.Join(d.redactErr, lerr)
+	}
 	if len(labels) == 0 {
 		return nil
 	}

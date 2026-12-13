@@ -181,6 +181,7 @@ func Compare(before, after []byte) ([]PagePair, error) {
 // changing. Splitting those correctly is a segmentation problem with its own
 // dictionaries, and guessing at it would report changes that are not there.
 func wordsOfEveryPage(d *reader.Document, which string) ([][]string, error) {
+	defer d.HoldOperation()() // every page is one operation, not one scope per page
 	out := make([][]string, 0, d.PageCount())
 	for i := 1; i <= d.PageCount(); i++ {
 		text, err := extractText(d, i)

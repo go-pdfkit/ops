@@ -56,6 +56,7 @@ func (l Link) Leads() bool { return l.Target != 0 || l.URI != "" }
 func (d *Doc) Links() []Link {
 	here := d.pagesBySource()
 	pages := map[*reader.Document]map[int]int{}
+	dests := destCache{}
 	var out []Link
 	for i, p := range d.pages {
 		if p.src == nil {
@@ -84,7 +85,7 @@ func (d *Doc) Links() []Link {
 				continue
 			}
 			l := Link{Page: i + 1, Rect: annotRect(p.src, annot.Get("Rect"))}
-			l.Target, l.URI = leadsTo(p.src, annot, here, pages)
+			l.Target, l.URI = leadsTo(p.src, annot, here, pages, dests)
 			out = append(out, l)
 		}
 	}
@@ -112,24 +113,28 @@ func (d *Doc) pagesBySource() map[pageKey]int {
 }
 
 // leadsTo follows one link annotation.
-func leadsTo(src *reader.Document, annot reader.Dict, here map[pageKey]int, pages map[*reader.Document]map[int]int) (int, string) {
+func leadsTo(src *reader.Document, annot reader.Dict, here map[pageKey]int, pages map[*reader.Document]map[int]int, dests destCache) (int, string) {
 	if action, ok := resolveDict(src, annot.Get("A")); ok {
 		switch kind, _ := reader.ToName(action.Get("S")); kind {
 		case "URI":
 			s, _ := reader.ToString(resolve(src, action.Get("URI")))
 			return 0, string(s)
 		case "GoTo":
-			return destinationPage(src, action.Get("D"), here, pages), ""
+			return destinationPage(src, action.Get("D"), here, pages, dests), ""
 		}
 		return 0, ""
 	}
-	return destinationPage(src, annot.Get("Dest"), here, pages), ""
+	return destinationPage(src, annot.Get("Dest"), here, pages, dests), ""
 }
 
 // destinationPage follows a destination to the page of THIS document it names,
 // or 0.
-func destinationPage(src *reader.Document, o reader.Object, here map[pageKey]int, pages map[*reader.Document]map[int]int) int {
-	arr, ok := resolveDestination(src, o)
+func destinationPage(src *reader.Document, o reader.Object, here map[pageKey]int, pages map[*reader.Document]map[int]int, dests destCache) int {
+	// Links lists and has no error to give: a name whose lookup was cut short by
+	// the budget reads as a link with no target (0), which is what Link.Target
+	// already says of a destination that cannot be followed. The WRITE paths
+	// (remapDestination) fail instead.
+	arr, ok, _ := resolveDestination(src, o, dests)
 	if !ok {
 		return 0
 	}

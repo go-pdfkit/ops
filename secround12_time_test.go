@@ -42,19 +42,16 @@ func TestR12NameTreesStopWhenTheBudgetIsSpent(t *testing.T) {
 	tree := reader.Dict{"Kids": reader.Array{leaf("a"), leaf("b")}}
 
 	budget := 1 // the root takes it
-	if _, ok := searchNameTree(src, tree, "b", 0, &budget); ok {
-		t.Error("searchNameTree went on past its budget")
-	}
-	budget = 1
 	n := 0
 	walkNameTree(src, tree, 0, &budget, func(string, reader.Object) { n++ })
 	if n != 0 {
 		t.Errorf("walkNameTree visited %d entries past its budget", n)
 	}
-	// With room, both find what is there.
+	// With room, it finds what is there.
 	budget = 100
-	if _, ok := searchNameTree(src, tree, "b", 0, &budget); !ok {
-		t.Error("searchNameTree lost a name within its budget")
+	walkNameTree(src, tree, 0, &budget, func(string, reader.Object) { n++ })
+	if n != 2 {
+		t.Errorf("walkNameTree lost a name within its budget: %d of 2", n)
 	}
 }
 

@@ -3,6 +3,7 @@ package ops
 import (
 	"bytes"
 	"compress/zlib"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -344,7 +345,15 @@ func (d *Doc) asForm(w *reader.Writer, p Page) reader.Ref {
 		pack, ok := d.packs[packKey]
 		if !ok {
 			packsMade.Add(1)
-			content, _ = p.src.PageContent(p.number)
+			var cerr error
+			content, cerr = p.src.PageContent(p.number)
+			if cerr != nil {
+				// ⛔⛔ A REFUSED PAGE IS NOT AN EMPTY ONE. This was `content, _ =`, and
+				// a page the reader's budget refused was packed as nothing: NUp
+				// wrote blank sheets with no error. The write fails.
+				d.redactErr = errors.Join(d.redactErr, fmt.Errorf("ops: page %d could not be read: %w", p.number, cerr))
+				content = nil
+			}
 			pack = contentStream(content, nil)
 			d.packs[packKey] = pack
 		}

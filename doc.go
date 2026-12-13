@@ -16,6 +16,30 @@ import (
 	"github.com/go-pdfkit/reader"
 )
 
+// beginOperation opens a new scope of the reader's delivery ceiling on every
+// source document, once per operation of this package that reads them (a write,
+// a redaction). The ceiling is a lifetime sum by default, so a document read over
+// and over would run out and be refused for what it had already been read for;
+// one operation is the unit it bounds. The scope is HELD until the returned
+// function is called, so the per-page scopes of the renderer and the extractor
+// (right for a viewer drawing one page) do not multiply the bound by the page
+// count here. See [reader.Document.HoldOperation].
+func (d *Doc) beginOperation() (end func()) {
+	var ends []func()
+	seen := map[*reader.Document]bool{}
+	for _, p := range d.pages {
+		if p.src != nil && !seen[p.src] {
+			seen[p.src] = true
+			ends = append(ends, p.src.HoldOperation())
+		}
+	}
+	return func() {
+		for _, e := range ends {
+			e()
+		}
+	}
+}
+
 // A Doc is a document being assembled: pages in the order they will be
 // written, and the trailer's information dictionary.
 type Doc struct {
@@ -91,6 +115,10 @@ type Doc struct {
 	// could not be, and makes [Doc.Bytes] fail rather than hand back a
 	// document that looks redacted. Cleared at the start of every write.
 	redactErr error
+
+	// dests holds each source's named destinations, read once, for the writes
+	// that remap links (see destCache).
+	dests destCache
 
 	// forms are the page-forms already written during the write in progress,
 	// so a page drawn many times is embedded once. Made in [Doc.Bytes] and

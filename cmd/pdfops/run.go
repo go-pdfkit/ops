@@ -989,21 +989,28 @@ func runText(c *context, args []string) error {
 	if err != nil {
 		return err
 	}
+	defer src.HoldOperation()() // the pages are one operation, bounded together
 	if *asJSON {
 		return writeTextJSON(c, src, pages, *layout)
 	}
 	for _, page := range pages {
-		// Every page here came from the range, so it is one the document
-		// has; neither of these can fail.
+		// A page the reader's budget refused is an ERROR, not an empty page:
+		// this used to read `text, _ :=` and exit 0 with nine pages of twenty.
 		if *layout {
-			runs, _ := extract.Runs(src, page)
+			runs, err := extract.Runs(src, page)
+			if err != nil {
+				return fmt.Errorf("page %d: %w", page, err)
+			}
 			for _, r := range runs {
 				fmt.Fprintf(c.out, "%d\t%.2f\t%.2f\t%.2f\t%s%s\n",
 					page, r.X, r.Y, r.Size, marks(r), r.Text)
 			}
 			continue
 		}
-		text, _ := extract.Text(src, page)
+		text, err := extract.Text(src, page)
+		if err != nil {
+			return fmt.Errorf("page %d: %w", page, err)
+		}
 		fmt.Fprintln(c.out, text)
 	}
 	return nil
@@ -1033,7 +1040,10 @@ func writeTextJSON(c *context, src *reader.Document, pages []int, layout bool) e
 	out := []jsonRun{}
 	for _, page := range pages {
 		if layout {
-			runs, _ := extract.Runs(src, page)
+			runs, err := extract.Runs(src, page)
+			if err != nil {
+				return fmt.Errorf("page %d: %w", page, err)
+			}
 			for _, r := range runs {
 				x, y, size := r.X, r.Y, r.Size
 				invisible, unreadable := r.Invisible, r.Unreadable
@@ -1044,7 +1054,10 @@ func writeTextJSON(c *context, src *reader.Document, pages []int, layout bool) e
 			}
 			continue
 		}
-		text, _ := extract.Text(src, page)
+		text, err := extract.Text(src, page)
+		if err != nil {
+			return fmt.Errorf("page %d: %w", page, err)
+		}
 		out = append(out, jsonRun{Page: page, Text: text})
 	}
 	enc := json.NewEncoder(c.out)
@@ -1089,8 +1102,10 @@ func runImages(c *context, args []string) error {
 	}
 	n := 0
 	for _, page := range pages {
-		// The range only names pages the document has.
-		images, _ := extract.Images(src, page)
+		images, err := extract.Images(src, page)
+		if err != nil {
+			return fmt.Errorf("page %d: %w", page, err)
+		}
 		for i, im := range images {
 			name := fmt.Sprintf("page%03d-%02d%s", page, i+1, imageSuffix(im))
 			path := filepath.Join(dir, name)
