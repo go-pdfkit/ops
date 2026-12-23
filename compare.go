@@ -137,6 +137,11 @@ func Compare(before, after []byte) ([]PagePair, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ops: the later document could not be read: %w", err)
 	}
+	// One operation over both documents, the picture marks of the pairing
+	// included: the delivery ceiling is a document's, and the words of every
+	// page are read under their own hold that ends before the pictures are.
+	defer was.HoldOperation()()
+	defer now.HoldOperation()()
 	wasWords, err := wordsOfEveryPage(was, "earlier")
 	if err != nil {
 		return nil, err
@@ -181,6 +186,7 @@ func Compare(before, after []byte) ([]PagePair, error) {
 // changing. Splitting those correctly is a segmentation problem with its own
 // dictionaries, and guessing at it would report changes that are not there.
 func wordsOfEveryPage(d *reader.Document, which string) ([][]string, error) {
+	defer d.HoldOperation()() // every page is one operation, not one scope per page
 	out := make([][]string, 0, d.PageCount())
 	for i := 1; i <= d.PageCount(); i++ {
 		text, err := extractText(d, i)

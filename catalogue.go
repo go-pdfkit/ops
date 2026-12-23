@@ -1,6 +1,13 @@
 package ops
 
-import "github.com/go-pdfkit/reader"
+import (
+	"errors"
+
+	"github.com/go-pdfkit/reader"
+)
+
+// errFormTooLarge says the /AcroForm field tree was larger than can be read.
+var errFormTooLarge = errors.New("ops: the /AcroForm field tree is larger than can be read")
 
 // A document is more than its pages. Its catalogue says what language it is
 // in, whether its structure has been marked up for a screen reader, how a
@@ -203,10 +210,17 @@ func (d *Doc) keepForm(w *reader.Writer, src *reader.Document, catalog reader.Di
 		out[k] = w.Copy(src, v)
 	}
 	var list reader.Array
+	budget := maxTreeNodes
 	for _, entry := range fields {
-		if ref, ok := d.keepField(w, src, entry, kept, reader.Ref{}, 0); ok {
+		if ref, ok := d.keepField(w, src, entry, kept, reader.Ref{}, 0, &budget); ok {
 			list = append(list, ref)
 		}
+	}
+	if budget < 0 {
+		// ⛔ A walk that ran out of budget has kept a PART of the form, and a
+		// rewrite built from a part drops the fields it did not reach while the
+		// widgets stay on the page. The write fails instead.
+		d.redactErr = errors.Join(d.redactErr, errFormTooLarge)
 	}
 	if len(list) == 0 {
 		return nil
@@ -224,8 +238,15 @@ const maxFieldDepth = 32
 // A field that is itself a widget on a page — which is how nearly every field
 // with one place on the page is written — is already in the output, so what is
 // wanted is the number it was given, not a second copy of it.
-func (d *Doc) keepField(w *reader.Writer, src *reader.Document, entry reader.Object, kept *keptAnnots, parent reader.Ref, depth int) (reader.Ref, bool) {
+func (d *Doc) keepField(w *reader.Writer, src *reader.Document, entry reader.Object, kept *keptAnnots, parent reader.Ref, depth int, budget *int) (reader.Ref, bool) {
+	// ⛔ Visits are bounded as well as depth: a field naming the next one many
+	// times is read once per name, not once.
 	if depth > maxFieldDepth {
+		return reader.Ref{}, false
+	}
+	if !spendTree(budget) {
+		// Marks the walk as cut short: the caller turns it into an error.
+		*budget = -1
 		return reader.Ref{}, false
 	}
 	if ref, ok := kept.find(src, entry); ok {
@@ -251,7 +272,7 @@ func (d *Doc) keepField(w *reader.Writer, src *reader.Document, entry reader.Obj
 	ref := w.Reserve()
 	var list reader.Array
 	for _, kid := range kids {
-		if got, ok := d.keepField(w, src, kid, kept, ref, depth+1); ok {
+		if got, ok := d.keepField(w, src, kid, kept, ref, depth+1, budget); ok {
 			list = append(list, got)
 		}
 	}

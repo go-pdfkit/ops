@@ -24,7 +24,18 @@ func TestWorkflowOutputIsAtomic(t *testing.T) {
 	if b, _ := os.ReadFile(victim); string(b) != "keep me" {
 		t.Fatalf("the symlink was followed: %q", b)
 	}
-	if st, err := os.Lstat(out); err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0o644 {
+	// The mode is what os.Create gives under this process's umask (0644 under
+	// 022, 0664 under 002), so the reference is a file made the same way.
+	ref, err := os.Create(filepath.Join(dir, "ref.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref.Close()
+	refSt, err := os.Stat(ref.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Lstat(out); err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != refSt.Mode().Perm() {
 		t.Fatal(st, err)
 	}
 	// A failure leaves no temporary file behind.

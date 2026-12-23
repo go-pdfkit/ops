@@ -258,6 +258,11 @@ func sourceLayers(src *reader.Document) []sourceLayer {
 				// two ways of refusing the same thing is one branch nothing
 				// can distinguish.
 				if _, isArray := follow(src, item).(reader.Array); isArray {
+					// A nested array costs a visit too: a /Order whose
+					// indirect array holds two references to itself
+					// doubles per level, and an uncharged recursion ran
+					// 2^64 steps from a 504-byte file.
+					walked++
 					walk(item, depth+1)
 					continue
 				}

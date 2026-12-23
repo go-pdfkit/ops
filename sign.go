@@ -300,7 +300,9 @@ func Sign(src []byte, o SignOptions) ([]byte, error) {
 	if err := s.room(); err != nil {
 		return nil, err
 	}
-	out, offsets := s.append(s.written, map[int][]byte{sigRef.Num: dict})
+	raw := map[int][]byte{}
+	raw[sigRef.Num] = dict
+	out, offsets := s.append(s.written, raw)
 	if int64(len(out)) > maxSignedFile {
 		return nil, fmt.Errorf("ops: a file of %d bytes is larger than a /ByteRange of %d digits can describe", len(out), rangeDigits)
 	}

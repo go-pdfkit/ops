@@ -2,6 +2,7 @@ package ops
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 
 	"github.com/go-pdfkit/reader"
@@ -81,7 +82,12 @@ func (d *Doc) copyAnnots(w *reader.Writer, p Page, src reader.Dict, where destin
 	if !ok {
 		return nil
 	}
-	out := make(reader.Array, 0, len(list))
+	// ⛔ The array is not sized by the list: a list of five hundred shared by
+	// sixty thousand pages was five hundred slots on every page, refused or
+	// not, and that was half a gigabyte before the write reported it. Once the
+	// write has run out of budget copyAnnot's own charge refuses every entry,
+	// so nothing is made and the array stays empty.
+	var out reader.Array
 	for _, e := range list {
 		annot, ok := resolveDict(p.src, e)
 		if !ok {
@@ -167,10 +173,27 @@ func (d *Doc) annotsOf(p Page, src reader.Dict) (reader.Array, bool) {
 	return list, ok && len(list) > 0
 }
 
+// annotEntryCost is what one entry of a copied annotation is charged, and
+// annotBaseCost what the annotation itself is: its dictionary, its new number
+// and its place in the list of annotations kept (measured at about 450 bytes
+// for an annotation of one entry).
+const (
+	annotEntryCost = 96
+	annotBaseCost  = 384
+)
+
+// annotCharged is false only in the test that shows the charge is what holds.
+var annotCharged = true
+
 // copyAnnot copies one annotation, or reports nil when it should not survive.
 func (d *Doc) copyAnnot(w *reader.Writer, p Page, annot reader.Dict, where destinations) reader.Dict {
 	subtype, _ := reader.ToName(annot.Get("Subtype"))
 	if d.sanitize && dangerousAnnots[subtype] {
+		return nil
+	}
+	// ⛔ Charged BEFORE the dictionary is built: a /Annots array shared by many
+	// pages is walked once per page, and every walk makes its own copies.
+	if annotCharged && !w.Spend(annotBaseCost+annotEntryCost*int64(len(annot))) {
 		return nil
 	}
 	out := reader.Dict{}
@@ -241,7 +264,15 @@ const (
 // into one naming the page it became here, and says why it could not when it
 // could not.
 func (d *Doc) remapDestination(w *reader.Writer, src *reader.Document, o reader.Object, where destinations) (reader.Object, destStatus) {
-	arr, ok := resolveDestination(src, o)
+	if d.dests == nil {
+		d.dests = destCache{}
+	}
+	arr, ok, err := resolveDestination(src, o, d.dests)
+	if err != nil {
+		// ⛔ A name that could not be looked for is not a name that is absent:
+		// the write fails rather than keep a link that may point nowhere.
+		d.redactErr = errors.Join(d.redactErr, err)
+	}
 	if !ok {
 		return nil, destUnusable
 	}
@@ -267,15 +298,19 @@ func (d *Doc) remapDestination(w *reader.Writer, src *reader.Document, o reader.
 
 // resolveDestination follows a destination to the array that names a page,
 // through a name, a string, or a dictionary, whichever the file used.
-func resolveDestination(src *reader.Document, o reader.Object) (reader.Array, bool) {
+func resolveDestination(src *reader.Document, o reader.Object, c destCache) (reader.Array, bool, error) {
 	resolved := resolve(src, o)
+	key, named := "", false
 	if name, ok := reader.ToName(resolved); ok {
-		if resolved, ok = lookupNamedDestination(src, string(name)); !ok {
-			return nil, false
-		}
+		key, named = string(name), true
 	} else if s, ok := reader.ToString(resolved); ok {
-		if resolved, ok = lookupNamedDestination(src, string(s)); !ok {
-			return nil, false
+		key, named = string(s), true
+	}
+	if named {
+		var ok bool
+		var err error
+		if resolved, ok, err = lookupNamedDestination(src, key, c); !ok {
+			return nil, false, err
 		}
 	}
 	if dict, ok := reader.ToDict(resolved); ok {
@@ -283,9 +318,9 @@ func resolveDestination(src *reader.Document, o reader.Object) (reader.Array, bo
 	}
 	arr, ok := reader.ToArray(resolved)
 	if !ok || len(arr) == 0 {
-		return nil, false
+		return nil, false, nil
 	}
-	return arr, true
+	return arr, true, nil
 }
 
 // pageNumberOf reports which page of a document a reference names, counting
@@ -299,58 +334,68 @@ func pageNumberOf(src *reader.Document, ref reader.Ref) int {
 	return 0
 }
 
-// lookupNamedDestination follows the catalogue to a destination given by name,
-// in either of the two places a file may keep one.
-func lookupNamedDestination(src *reader.Document, name string) (reader.Object, bool) {
-	cat, _ := src.Catalog()
-	// The modern place: /Names /Dests, a name tree.
-	if names, ok := src.GetDict(cat, "Names"); ok {
-		if tree, ok := src.GetDict(names, "Dests"); ok {
-			if o, ok := searchNameTree(src, tree, name, 0); ok {
-				return o, true
-			}
-		}
-	}
-	// The old place: /Dests, a plain dictionary.
-	if dests, ok := src.GetDict(cat, "Dests"); ok {
-		if o := dests.Get(reader.Name(name)); o.Kind() != reader.KindNull {
-			return resolve(src, o), true
-		}
-	}
-	return nil, false
+// errDestinationsTooMany is what a name that is not found says when the walk
+// that looked for it was cut short by its budget: the name may be in the part
+// that was not read, so "not found" would be a claim nobody checked.
+var errDestinationsTooMany = errors.New("ops: the /Dests name tree is larger than can be read, so a name it may hold was not looked for")
+
+// A destIndex is one document's /Names /Dests tree, read ONCE.
+//
+// ⛔ It was a search per lookup, each with a fresh budget of maxTreeNodes: a
+// file with n named links paid n full walks (n x 65 536 nodes), and a walk that
+// ran out of budget answered "no such name", which a caller reads as a link to
+// nowhere. One walk per document bounds the work by the budget, and says when
+// the budget was what ended it.
+type destIndex struct {
+	names     map[string]reader.Object
+	exhausted bool
 }
 
-// maxNameTreeDepth bounds a name tree, which a file can make a cycle.
-const maxNameTreeDepth = 32
+// A destCache holds the index of each document it has been asked about. The
+// owner of the cache decides how long it lives: a Doc keeps one for its writes.
+type destCache map[*reader.Document]*destIndex
 
-// searchNameTree walks a name tree looking for one key.
-func searchNameTree(src *reader.Document, node reader.Dict, name string, depth int) (reader.Object, bool) {
-	if depth > maxNameTreeDepth {
-		return nil, false
+func (c destCache) of(src *reader.Document) *destIndex {
+	if ix, ok := c[src]; ok {
+		return ix
 	}
-	if arr, ok := resolveArray(src, node.Get("Names")); ok {
-		for i := 0; i+1 < len(arr); i += 2 {
-			key, ok := reader.ToString(resolve(src, arr[i]))
-			if !ok || string(key) != name {
-				continue
-			}
-			return resolve(src, arr[i+1]), true
+	ix := &destIndex{names: map[string]reader.Object{}}
+	cat, _ := src.Catalog()
+	if names, ok := src.GetDict(cat, "Names"); ok {
+		if tree, ok := src.GetDict(names, "Dests"); ok {
+			budget := maxTreeNodes
+			walkNameTree(src, tree, 0, &budget, func(name string, value reader.Object) {
+				if _, seen := ix.names[name]; !seen { // the first of a repeated name wins
+					ix.names[name] = value
+				}
+			})
+			ix.exhausted = budget <= 0
 		}
 	}
-	kids, ok := resolveArray(src, node.Get("Kids"))
-	if !ok {
-		return nil, false
+	c[src] = ix
+	return ix
+}
+
+// lookupNamedDestination follows the catalogue to a destination given by name,
+// in either of the two places a file may keep one. The error says the walk was
+// cut short and the name was not among what it read.
+func lookupNamedDestination(src *reader.Document, name string, c destCache) (reader.Object, bool, error) {
+	ix := c.of(src)
+	// The modern place: /Names /Dests, a name tree.
+	if o, ok := ix.names[name]; ok {
+		return resolve(src, o), true, nil
 	}
-	for _, kid := range kids {
-		child, ok := resolveDict(src, kid)
-		if !ok {
-			continue
-		}
-		if o, ok := searchNameTree(src, child, name, depth+1); ok {
-			return o, true
+	// The old place: /Dests, a plain dictionary.
+	cat, _ := src.Catalog()
+	if dests, ok := src.GetDict(cat, "Dests"); ok {
+		if o := dests.Get(reader.Name(name)); o.Kind() != reader.KindNull {
+			return resolve(src, o), true, nil
 		}
 	}
-	return nil, false
+	if ix.exhausted {
+		return nil, false, errDestinationsTooMany
+	}
+	return nil, false, nil
 }
 
 // flattenAnnots draws each of a page's annotations where it sits, using the

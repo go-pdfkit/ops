@@ -287,6 +287,7 @@ func walkFonts(doc *reader.Document, first, last int) ([]fontEntry, error) {
 	w := &fontWalker{doc: doc, byRef: map[reader.Ref]*fontEntry{}, inline: map[string]*fontEntry{}, lists: map[reader.Ref][]reader.Object{},
 		pages: map[reader.Ref][]*fontEntry{}, annotArrays: map[reader.Ref][]*fontEntry{}, annotOne: map[reader.Ref][]*fontEntry{},
 		escaped: map[string]string{}}
+	defer doc.HoldOperation()() // the pages are one operation, bounded together
 	repaired := doc.Repaired()
 	for p := first; p <= last && w.err == nil; p++ {
 		// Reading an object can make the reader repair the file, which rebuilds
