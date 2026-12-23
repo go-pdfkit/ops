@@ -2,6 +2,7 @@ package ops
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/go-pdfkit/reader"
@@ -89,7 +90,10 @@ func TestR19OutlineOfAType3GlyphTheBudgetStoppedIsAnError(t *testing.T) {
 	if err := d.OutlineText("1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Bytes(); !errors.Is(err, ErrOutlineTooLarge) || !errors.Is(err, reader.ErrOverBudget) {
+	// The page's own scan sees the same spent budget and would answer with the
+	// same two errors, so the words of the glyph's refusal are what hold it.
+	if _, err := d.Bytes(); !errors.Is(err, ErrOutlineTooLarge) || !errors.Is(err, reader.ErrOverBudget) ||
+		!strings.Contains(err.Error(), "a Type 3 glyph passed the document's budget") {
 		t.Fatalf("a Type 3 glyph the budget stopped: err=%v", err)
 	}
 }
