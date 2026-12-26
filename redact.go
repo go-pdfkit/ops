@@ -91,6 +91,12 @@ type Redaction struct {
 // What it does remove it removes from the bytes: the operator is overwritten
 // with spaces, so the string is gone from the content stream rather than
 // hidden.
+//
+// ⛔ WHAT IT DOES NOT SEARCH, and so can answer nil over while the words stay in
+// the file: text drawn by a tiling pattern (ops#136), by a Type 3 glyph
+// procedure (ops#137), by a soft-mask group (ops#138), and the appearance of a
+// NoRotate annotation on a turned page, which is drawn outside the /Rect the
+// region is compared with (ops#139).
 func (d *Doc) Redact(rs ...Redaction) error {
 	defer d.beginOperation()()
 	for _, r := range rs {

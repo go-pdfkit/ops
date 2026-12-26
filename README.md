@@ -1488,8 +1488,19 @@ and refuses the page where that place cannot be bounded:
 
 Turned text elsewhere on the page is not a reason to refuse. Descenders below a
 line's baseline are not part of its box: draw the region over the baseline, not
-under it. Text drawn by tiling patterns, Type 3 glyph procedures, annotation
-appearances and soft masks is not searched.
+under it.
+
+⛔ **`Redact` can still answer `nil` and leave words in the file** when they are
+drawn by a route it does not search:
+
+- a tiling pattern ([#136](https://github.com/go-pdfkit/ops/issues/136));
+- a Type 3 glyph procedure ([#137](https://github.com/go-pdfkit/ops/issues/137));
+- a soft-mask group ([#138](https://github.com/go-pdfkit/ops/issues/138));
+- the appearance of a NoRotate annotation on a turned page, which is drawn
+  outside the `/Rect` the region is compared with
+  ([#139](https://github.com/go-pdfkit/ops/issues/139)).
+
+An annotation whose `/Rect` meets the region is refused.
 
 ### Destroying the pixels
 

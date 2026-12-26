@@ -1,0 +1,7 @@
+go test fuzz v1
+int8(-8)
+int8(3)
+int8(12)
+int8(8)
+int16(1600)
+int16(-800)
