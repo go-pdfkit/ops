@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("BT /F1 10 Tf 0 1 -1 0 50 100 Tm (keepdrop) Tj ET")

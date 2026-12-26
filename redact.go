@@ -91,6 +91,12 @@ type Redaction struct {
 // What it does remove it removes from the bytes: the operator is overwritten
 // with spaces, so the string is gone from the content stream rather than
 // hidden.
+//
+// ⛔ WHAT IT DOES NOT SEARCH, and so can answer nil over while the words stay in
+// the file: text drawn by a tiling pattern (ops#136), by a Type 3 glyph
+// procedure (ops#137), by a soft-mask group (ops#138), and the appearance of a
+// NoRotate annotation on a turned page, which is drawn outside the /Rect the
+// region is compared with (ops#139).
 func (d *Doc) Redact(rs ...Redaction) error {
 	defer d.beginOperation()()
 	for _, r := range rs {
@@ -137,6 +143,14 @@ func (d *Doc) checkRedactable(p *Page, r Redaction) error {
 	runs, err := extractRuns(p.src, p.number)
 	if err != nil {
 		return fmt.Errorf("ops: page %d could not be read to redact it: %w", r.Page, err)
+	}
+	// The boxes compared from here on are the ones the text is really drawn in.
+	runs, err = placeRuns(p.src, p.number, runs, r.Quads)
+	if err != nil {
+		return err
+	}
+	if err := unplacedPictures(p.src, p.number, r.Quads); err != nil {
+		return err
 	}
 	if err := unremovableText(r.Page, runs, r.Quads); err != nil {
 		return err
@@ -211,7 +225,7 @@ func (d *Doc) checkRedactable(p *Page, r Redaction) error {
 // see what this does when a page cannot be read at all. The same shape as
 // markup.go's `var now = time.Now`.
 var (
-	extractRuns   = extract.Runs
+	extractRuns   = glyphRuns
 	extractImages = extract.Images
 	// extractText is here with them, and replaceable for the same reason:
 	// Compare reads every page of two documents, and a page that cannot be
@@ -395,7 +409,11 @@ func redactedSpans(src *reader.Document, page int, rs []Redaction) (map[extract.
 	}
 	spans := map[extract.Span]bool{}
 	for _, r := range rs {
-		for _, run := range runs {
+		placed, err := placeRuns(src, page, runs, r.Quads)
+		if err != nil {
+			return nil, err
+		}
+		for _, run := range placed {
 			if run.Op.Empty() || run.InForm {
 				continue
 			}

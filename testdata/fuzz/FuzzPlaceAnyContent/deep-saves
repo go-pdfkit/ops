@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("q q q q 1 0 0 1 1e300 0 cm Q Q BT /F1 -10 Tf -100 Tz [(a) 1000000 (b)] TJ ET")

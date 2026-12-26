@@ -1466,6 +1466,42 @@ The refusal happens when `Redact` is **called**, not when the document is
 written — by the time of `Bytes` the caller has already been promised a
 redacted document by everything in between.
 
+### Where the text really is
+
+⛔ **Every release from v0.28.0 to v0.47.0 could answer `nil` and leave the
+words in the file** when the text was turned, skewed, mirrored or unevenly
+scaled, by `Tm` or by `cm` ([#133](https://github.com/go-pdfkit/ops/issues/133)).
+An `extract.Run` has no direction, so the region was compared with an upright box
+where nothing was drawn. **Redact such documents again with a later release.**
+
+`Redact` now compares the region with the parallelogram each run is drawn in,
+and refuses the page where that place cannot be bounded:
+
+- the region is beside text whose font does not state how wide or how tall its
+  glyphs are, closely enough that it may reach in;
+- the page writes text in a composite font that may be vertical, in a Type 3
+  font with no usable box, or in a font set by a graphics state (`gs`);
+- the pen moves backwards, or a text matrix is flat or out of range;
+- one string is drawn under more than 64 different transforms;
+- the page's box does not start at the origin and the region meets text only
+  when measured from that box, or a picture is near the region of such a page.
+
+Turned text elsewhere on the page is not a reason to refuse. Descenders below a
+line's baseline are not part of its box: draw the region over the baseline, not
+under it.
+
+⛔ **`Redact` can still answer `nil` and leave words in the file** when they are
+drawn by a route it does not search:
+
+- a tiling pattern ([#136](https://github.com/go-pdfkit/ops/issues/136));
+- a Type 3 glyph procedure ([#137](https://github.com/go-pdfkit/ops/issues/137));
+- a soft-mask group ([#138](https://github.com/go-pdfkit/ops/issues/138));
+- the appearance of a NoRotate annotation on a turned page, which is drawn
+  outside the `/Rect` the region is compared with
+  ([#139](https://github.com/go-pdfkit/ops/issues/139)).
+
+An annotation whose `/Rect` meets the region is refused.
+
 ### Destroying the pixels
 
 §12.5.6.23 is explicit that a clip or a mask will not do, so the samples under
