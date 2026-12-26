@@ -351,11 +351,15 @@ func (b extent) finite() bool {
 	return true
 }
 
+// originPage reads the page pageOrigin measures. A variable, so that a test can
+// have a page be reported unreadable with a box still in hand.
+var originPage = (*reader.Document).Page
+
 // pageOrigin is the corner extract measures from: that of the CropBox, or else
 // of the MediaBox. A redaction's quads, its fill and the annotations are in the
 // page's own coordinates, which do not.
 func pageOrigin(src *reader.Document, page int) (x, y float64) {
-	d, err := src.Page(page)
+	d, err := originPage(src, page)
 	if err != nil {
 		return 0, 0
 	}

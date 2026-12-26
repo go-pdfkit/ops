@@ -97,6 +97,25 @@ func TestRedactDoesNotReadAPictureCodedFormAsContent(t *testing.T) {
 	}
 }
 
+// A page reported unreadable says nothing of where it starts, whatever came
+// back beside the error.
+func TestRedactPageOriginOfAnUnreadPage(t *testing.T) {
+	was := originPage
+	originPage = func(*reader.Document, int) (reader.Dict, error) {
+		return reader.Dict{"MediaBox": reader.Array{
+			reader.Integer(50), reader.Integer(60), reader.Integer(150), reader.Integer(250),
+		}}, errTest
+	}
+	t.Cleanup(func() { originPage = was })
+	src, err := reader.Open(placedPage(t, smallPage, twoLines, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x, y := pageOrigin(src, 1); x != 0 || y != 0 {
+		t.Errorf("origin = %v, %v, want none from a page that was not read", x, y)
+	}
+}
+
 // On a page whose box starts elsewhere the pictures have to be read to know
 // that none is near: a reading that fails is not an answer that none is.
 func TestRedactUnreadPicturesOfAMovedPageBox(t *testing.T) {
