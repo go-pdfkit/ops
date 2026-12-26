@@ -7,6 +7,7 @@ import (
 	"github.com/go-ooxml/ooxml"
 	"github.com/go-pdfkit/document"
 	"github.com/go-pdfkit/ops"
+	"github.com/go-richdoc/html"
 	"github.com/go-richdoc/richdoc"
 )
 
@@ -30,9 +31,23 @@ func runExcel(c *context, args []string) error {
 	return runOffice(c, args, "excel", ooxml.WriteWorkbook)
 }
 
-// runOffice is both of the above: the same reading, written by a different
+// runHTML writes the pages back out as a web page.
+//
+// The reading is of a file somebody else made and the result is something a
+// browser opens, so it is written with [untrustedHTML] and nothing else.
+func runHTML(c *context, args []string) error {
+	return runOffice(c, args, "html", untrustedHTML)
+}
+
+// untrustedHTML is go-richdoc/html's writer for a document that may be
+// hostile: no script URL, no raw markup, nothing loaded from another origin.
+func untrustedHTML(d *richdoc.Document) ([]byte, error) {
+	return html.WriteWith(d, html.WriteOptions{Untrusted: true})
+}
+
+// runOffice is all of the above: the same reading, written by a different
 // writer. Keeping them one function is why -pages means the same thing in
-// both, and why a defect found in one is fixed in both.
+// each, and why a defect found in one is fixed in all.
 func runOffice(c *context, args []string, verb string, write func(*richdoc.Document) ([]byte, error)) error {
 	fs := flags(verb)
 	spec := fs.String("pages", "all", "which pages to read")

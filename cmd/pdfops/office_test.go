@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-ooxml/ooxml"
 	"github.com/go-ooxml/opc"
+	"github.com/go-richdoc/html"
 	"github.com/go-richdoc/richdoc"
 )
 
@@ -84,6 +85,64 @@ func TestExcelVerb(t *testing.T) {
 	}
 }
 
+func TestHTMLVerb(t *testing.T) {
+	in := documentFixture(t, nil)
+	out := filepath.Join(t.TempDir(), "out.html")
+	code, printed, errOut := exec("html", "-pages", "1", in, out)
+	if code != 0 {
+		t.Fatalf("html said %d: %s", code, errOut)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("out.html\t%d bytes", len(b)); !strings.Contains(printed, want) {
+		t.Errorf("it said %q, want it to say %q", printed, want)
+	}
+	// The reader is go-richdoc/html's own, so what is asserted is what a
+	// parser finds in the page and not a string of expected markup.
+	doc, err := html.Parse(b, html.Limits{})
+	if err != nil {
+		t.Fatalf("what it wrote could not be read: %v", err)
+	}
+	text := richdoc.PlainText(doc)
+	for _, want := range []string{"The Title", "one", "two", "Name", "Age", "Ada", "36"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q is not in the page:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "the second page") {
+		t.Errorf("page two came too:\n%s", text)
+	}
+}
+
+// The reading of a PDF yields no links or raw markup today, so a hostile file
+// cannot show that the writer is the untrusted one. The writer is asked
+// directly, so that a reading that learns links does not open this door.
+func TestTheHTMLVerbTrustsNothing(t *testing.T) {
+	b, err := untrustedHTML(&richdoc.Document{Blocks: []richdoc.Block{
+		richdoc.Paragraph{Inlines: []richdoc.Inline{
+			richdoc.Link{URL: "javascript:alert(1)", Inlines: []richdoc.Inline{richdoc.Text{Value: "kept words <script>"}}},
+			richdoc.Image{URL: "https://example.invalid/tracker.png", Alt: "a picture"},
+		}},
+		richdoc.RawBlock{Format: "html", Text: "<script>alert(2)</script>"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(b)
+	for _, bad := range []string{"javascript:", "<script", "example.invalid"} {
+		if strings.Contains(page, bad) {
+			t.Errorf("%q is in the page:\n%s", bad, page)
+		}
+	}
+	for _, want := range []string{"kept words", "a picture"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("%q is not in the page:\n%s", want, page)
+		}
+	}
+}
+
 // A range names pages, and means the same thing in both verbs.
 func TestTheOfficeVerbsTakeARange(t *testing.T) {
 	in := documentFixture(t, nil)
@@ -131,7 +190,7 @@ func TestTheOfficeVerbsTakeARange(t *testing.T) {
 func TestTheOfficeVerbsRefuseWhatTheyCannotDo(t *testing.T) {
 	in := documentFixture(t, nil)
 	dir := t.TempDir()
-	for _, verb := range []string{"word", "excel"} {
+	for _, verb := range []string{"word", "excel", "html"} {
 		cases := []struct {
 			name string
 			args []string

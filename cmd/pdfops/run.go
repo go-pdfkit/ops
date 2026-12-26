@@ -88,6 +88,7 @@ var commands = []command{
 	{"markdown", "[-pages <range>] [-json] <in.pdf>", "read the pages back as a document: headings, lists and tables", runMarkdown},
 	{"word", "[-pages <range>] <in.pdf> <out.docx>", "write the pages back out as a Word document", runWord},
 	{"excel", "[-pages <range>] <in.pdf> <out.xlsx>", "write the pages' tables out as a workbook", runExcel},
+	{"html", "[-pages <range>] <in.pdf> <out.html>", "write the pages back out as a web page", runHTML},
 	{"objects", "<in.pdf>", "write the object graph as JSON: what the file is made of", runObjects},
 	{"fonts", "[-f <page>] [-l <page>] [-json | -set] <in.pdf | directory> …", "list the fonts the pages use, as poppler's pdffonts does", runFonts},
 	{"images", "[-pages <range>] <in.pdf> <out-directory>", "write out the pictures the pages place", runImages},
