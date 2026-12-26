@@ -20,6 +20,7 @@ require (
 	github.com/go-pdfkit/reader v0.23.0
 	github.com/go-pdfkit/render v0.72.1
 	github.com/go-pdfkit/xfa v0.22.0
+	github.com/go-richdoc/html v0.6.0
 	github.com/go-richdoc/markdown v0.13.0
 	github.com/go-richdoc/richdoc v0.10.0
 	golang.org/x/term v0.49.0
@@ -40,7 +41,6 @@ require (
 	github.com/go-images/png v0.2.0 // indirect
 	github.com/go-pdfkit/html2pdf v0.4.1 // indirect
 	github.com/go-pdfkit/pdfkit v0.20.0 // indirect
-	github.com/go-richdoc/html v0.3.0 // indirect
 	github.com/go-simd/floats v0.44.1 // indirect
 	github.com/go-simd/highway v0.0.14 // indirect
 	github.com/go-simd/int8dot v0.1.0 // indirect
@@ -54,8 +54,8 @@ require (
 	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592 // indirect
 	github.com/tannevaled/gobig2 v0.2.0 // indirect
 	github.com/yuin/goldmark v1.8.7 // indirect
-	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/image v0.48.0 // indirect
-	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 )

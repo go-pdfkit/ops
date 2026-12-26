@@ -599,8 +599,20 @@ of cells and a document is not, so the prose around a table has nowhere to go
 — and a page with no tables gives the one empty sheet a workbook has to have
 rather than an error.
 
-Both are the same function with a different writer, which is why `-pages`
-means the same thing in each and a defect found in one is fixed in both.
+`html` writes the same reading as a web page, through
+[`go-richdoc/html`](https://github.com/go-richdoc/html).
+
+```sh
+pdfops html report.pdf report.html
+```
+
+The PDF is somebody else's file and the page is one a browser opens, so it is
+written as untrusted: no script URL, no raw markup, and nothing loaded from
+another origin. Like `word`, it is the document that comes out, not a picture of
+the pages.
+
+All three are the same function with a different writer, which is why `-pages`
+means the same thing in each and a defect found in one is fixed in all.
 
 `objects` writes the object graph as JSON: what the file is **made of**, as
 opposed to what it says. For looking at a file that will not open anywhere
