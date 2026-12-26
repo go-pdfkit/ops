@@ -14,7 +14,7 @@ require (
 	github.com/go-opentype/fonts v0.14.0
 	github.com/go-opentype/opentype v0.27.0
 	github.com/go-pdfkit/document v0.2.0
-	github.com/go-pdfkit/extract v0.12.0
+	github.com/go-pdfkit/extract v0.13.0
 	github.com/go-pdfkit/forms v0.6.0
 	github.com/go-pdfkit/pdffont v0.5.0
 	github.com/go-pdfkit/reader v0.23.0
