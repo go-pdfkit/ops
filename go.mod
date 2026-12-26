@@ -5,19 +5,19 @@ go 1.27.5
 require (
 	github.com/go-authn/cms v0.2.2
 	github.com/go-authn/pkcs12 v0.1.1
-	github.com/go-gfx/gfx v0.45.1
+	github.com/go-gfx/gfx v0.45.2
 	github.com/go-images/images v0.5.0
 	github.com/go-images/jpeg v0.3.0
 	github.com/go-images/ocr v0.2.0
-	github.com/go-ooxml/ooxml v0.9.1
+	github.com/go-ooxml/ooxml v0.10.0
 	github.com/go-ooxml/opc v0.2.1
 	github.com/go-opentype/fonts v0.14.0
 	github.com/go-opentype/opentype v0.27.0
 	github.com/go-pdfkit/document v0.2.0
-	github.com/go-pdfkit/extract v0.12.0
+	github.com/go-pdfkit/extract v0.13.0
 	github.com/go-pdfkit/forms v0.6.0
 	github.com/go-pdfkit/pdffont v0.5.0
-	github.com/go-pdfkit/reader v0.23.0
+	github.com/go-pdfkit/reader v0.24.1
 	github.com/go-pdfkit/render v0.72.1
 	github.com/go-pdfkit/xfa v0.22.0
 	github.com/go-richdoc/markdown v0.13.0
@@ -41,7 +41,7 @@ require (
 	github.com/go-pdfkit/html2pdf v0.4.1 // indirect
 	github.com/go-pdfkit/pdfkit v0.20.0 // indirect
 	github.com/go-richdoc/html v0.3.0 // indirect
-	github.com/go-simd/floats v0.44.1 // indirect
+	github.com/go-simd/floats v0.44.3 // indirect
 	github.com/go-simd/highway v0.0.14 // indirect
 	github.com/go-simd/int8dot v0.1.0 // indirect
 	github.com/go-sourcemap/sourcemap v2.1.4+incompatible // indirect
@@ -55,7 +55,7 @@ require (
 	github.com/tannevaled/gobig2 v0.2.0 // indirect
 	github.com/yuin/goldmark v1.8.7 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
-	golang.org/x/image v0.48.0 // indirect
+	golang.org/x/image v0.49.0 // indirect
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 )
