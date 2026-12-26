@@ -383,3 +383,27 @@ func TestAPageThatCannotBePlacedIsNotRedacted(t *testing.T) {
 		}
 	})
 }
+
+// Placing is asked again at the write. A page whose text can no longer be
+// placed by then is not written under a fill that hides nothing.
+func TestAPageThatCanNoLongerBePlacedFailsTheWrite(t *testing.T) {
+	d, err := Open(placedPage(t, smallPage, twoLines, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Redact(Redaction{Page: 1, Quads: []Quad{QuadOf(15, 95, 60, 115)}}); err != nil {
+		t.Fatal(err)
+	}
+	was := extractRuns
+	extractRuns = func(*reader.Document, int) ([]extract.Run, error) {
+		return []extract.Run{{Text: "secret", X: 20, Y: 100, Width: 30, Size: 10, Op: extract.Span{From: 1, To: 2}}}, nil
+	}
+	t.Cleanup(func() { extractRuns = was })
+	out, err := d.Bytes()
+	if err == nil || !strings.Contains(err.Error(), "not found again") {
+		t.Errorf("err = %v, want the placing's refusal", err)
+	}
+	if out != nil {
+		t.Errorf("%d bytes were handed back with the failure", len(out))
+	}
+}
