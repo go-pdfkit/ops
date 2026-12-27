@@ -1421,6 +1421,11 @@ highlight vanishes the moment somebody prints what they marked up.
 
 ## Redacting text: removing it, not covering it
 
+> ⚠ **Known problem in v0.28.0 to v0.47.0:** `Redact` can return no error while
+> text drawn rotated is still in the output file. Do not rely on it for
+> sensitive documents until this is fixed:
+> [issue #133](https://github.com/go-pdfkit/ops/issues/133).
+
 `Doc.Redact` takes the text inside a region **out of the page's content
 stream**. ISO 32000-1 §12.5.6.23, on applying a redaction:
 
